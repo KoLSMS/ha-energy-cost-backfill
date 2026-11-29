@@ -25,6 +25,9 @@
           "end": "Valid until (inclusive)",
           "price": "Price per unit",
           "add_another": "Add another period"
+        },
+        "data_description": {
+          "add_another": "Clicking OK will not change anything in your database yet. Afterwards you can run Calculate preview before writing any costs."
         }
       }
     },
