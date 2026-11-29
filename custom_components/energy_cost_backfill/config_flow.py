@@ -211,9 +211,12 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
         if not source_options:
             return self.async_abort(reason="no_statistics")
 
+        is_de = (self.hass.config.language or "").lower().startswith("de")
+        default_name = "Stromkosten nachtragen" if is_de else "Grid cost backfill"
+
         schema = vol.Schema(
             {
-                vol.Required(CONF_NAME, default="Grid cost backfill"): selector.TextSelector(),
+                vol.Required(CONF_NAME, default=default_name): selector.TextSelector(),
                 vol.Required(CONF_SOURCE_STATISTIC): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=source_options, mode=selector.SelectSelectorMode.DROPDOWN

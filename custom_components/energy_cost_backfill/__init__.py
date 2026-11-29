@@ -105,36 +105,74 @@ class BackfillManager:
 
     def _notify(self, result: BackfillResult) -> None:
         unit = result.unit or ""
+        is_de = (self.hass.config.language or "").lower().startswith("de")
         local = lambda d: dt_util.as_local(d).strftime("%d.%m.%Y %H:%M") if d else "-"  # noqa: E731
-        title = (
-            f"{self.entry.title}: preview" if result.dry_run else f"{self.entry.title}: costs written"
-        )
-        lines = [
-            f"**Source:** `{result.source_statistic}`",
-            f"**Target:** `{result.cost_statistic}`",
-            f"**Period:** {local(result.first_hour)} – {local(result.cutoff)}",
-            f"**Hours:** {result.hours}",
-            f"**Energy:** {result.energy:.2f}",
-            f"**Costs:** {result.cost:.2f} {unit}",
-            f"**Previous value before cutoff:** {result.previous_sum_before_cutoff:.2f} {unit}",
-            f"**Adjustment of later values:** {result.adjustment:+.2f} {unit}",
-        ]
-        if result.hours_without_price:
-            lines.append(
-                f"⚠️ **{result.hours_without_price} hours without a price** "
-                f"({result.energy_without_price:.2f} units) were calculated with 0."
+        if is_de:
+            title = (
+                f"{self.entry.title}: Vorschau"
+                if result.dry_run
+                else f"{self.entry.title}: Kosten nachgetragen"
             )
-        if result.neutralised_rows:
-            lines.append(
-                f"ℹ️ {result.neutralised_rows} existing rows without source data were neutralised."
-            )
-        if result.dry_run:
+            lines = [
+                f"**Quelle:** `{result.source_statistic}`",
+                f"**Ziel:** `{result.cost_statistic}`",
+                f"**Zeitraum:** {local(result.first_hour)} – {local(result.cutoff)}",
+                f"**Stunden:** {result.hours}",
+                f"**Energie:** {result.energy:.2f}",
+                f"**Kosten:** {result.cost:.2f} {unit}",
+                f"**Bisheriger Wert vor Stichtag:** {result.previous_sum_before_cutoff:.2f} {unit}",
+                f"**Korrektur späterer Werte:** {result.adjustment:+.2f} {unit}",
+            ]
             if result.hours_without_price:
                 lines.append(
-                    "\n**Nothing** was written. **Write costs** is blocked until all hours before the cutoff are covered by a price period."
+                    f"⚠️ **{result.hours_without_price} Stunden ohne Preis** "
+                    f"({result.energy_without_price:.2f} Einheiten) wurden mit 0 berechnet."
                 )
-            else:
-                lines.append("\n**Nothing** was written. Press “Write costs” to apply.")
+            if result.neutralised_rows:
+                lines.append(
+                    f"ℹ️ {result.neutralised_rows} vorhandene Einträge ohne Quelldaten wurden neutralisiert."
+                )
+            if result.dry_run:
+                if result.hours_without_price:
+                    lines.append(
+                        "\nEs wurde **nichts** geschrieben. **Kosten nachtragen** ist gesperrt, bis alle Stunden vor dem Stichtag durch einen Preiszeitraum abgedeckt sind."
+                    )
+                else:
+                    lines.append(
+                        "\nEs wurde **nichts** geschrieben. Zum Übernehmen „Kosten nachtragen“ drücken."
+                    )
+        else:
+            title = (
+                f"{self.entry.title}: preview"
+                if result.dry_run
+                else f"{self.entry.title}: costs written"
+            )
+            lines = [
+                f"**Source:** `{result.source_statistic}`",
+                f"**Target:** `{result.cost_statistic}`",
+                f"**Period:** {local(result.first_hour)} – {local(result.cutoff)}",
+                f"**Hours:** {result.hours}",
+                f"**Energy:** {result.energy:.2f}",
+                f"**Costs:** {result.cost:.2f} {unit}",
+                f"**Previous value before cutoff:** {result.previous_sum_before_cutoff:.2f} {unit}",
+                f"**Adjustment of later values:** {result.adjustment:+.2f} {unit}",
+            ]
+            if result.hours_without_price:
+                lines.append(
+                    f"⚠️ **{result.hours_without_price} hours without a price** "
+                    f"({result.energy_without_price:.2f} units) were calculated with 0."
+                )
+            if result.neutralised_rows:
+                lines.append(
+                    f"ℹ️ {result.neutralised_rows} existing rows without source data were neutralised."
+                )
+            if result.dry_run:
+                if result.hours_without_price:
+                    lines.append(
+                        "\n**Nothing** was written. **Write costs** is blocked until all hours before the cutoff are covered by a price period."
+                    )
+                else:
+                    lines.append("\n**Nothing** was written. Press “Write costs” to apply.")
         persistent_notification.async_create(
             self.hass,
             "\n\n".join(lines),
