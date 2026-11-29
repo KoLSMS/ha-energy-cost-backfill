@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import voluptuous as vol
@@ -103,17 +103,83 @@ async def _async_energy_dashboard_price(
     return DEFAULT_PRICE_FALLBACK
 
 
-async def _async_period_suggested(
+def _uncovered_ranges(
+    first_date: date, last_date: date, periods: list[PricePeriod]
+) -> list[tuple[date, date]]:
+    """Return sorted (start, end) date gaps between first_date and last_date."""
+    if first_date > last_date:
+        return []
+    gaps: list[tuple[date, date]] = []
+    cursor = first_date
+    for period in sorted(periods, key=lambda p: p.start):
+        p_end = period.end or date.max
+        if p_end < cursor:
+            continue
+        if period.start > last_date:
+            break
+        if period.start > cursor:
+            gaps.append((cursor, min(period.start - timedelta(days=1), last_date)))
+        if p_end >= last_date:
+            cursor = last_date + timedelta(days=1)
+            break
+        cursor = p_end + timedelta(days=1)
+    if cursor <= last_date:
+        gaps.append((cursor, last_date))
+    return gaps
+
+
+async def _async_period_context(
     hass: HomeAssistant,
     source_statistic: str,
     cost_statistic: str,
+    cutoff_iso: str | None,
+    periods: list[dict[str, Any]],
     user_input: dict[str, Any] | None,
-) -> dict[str, Any]:
-    """Return suggested values for the period form."""
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Return (suggested values, description placeholders) for period forms."""
+    first_hour = await async_find_first_hour(hass, source_statistic)
+    first_date = dt_util.as_local(first_hour).date() if first_hour else None
+    cutoff_dt: datetime | None = dt_util.parse_datetime(cutoff_iso) if cutoff_iso else None
+    last_date = (
+        dt_util.as_local(cutoff_dt - timedelta(seconds=1)).date()
+        if cutoff_dt is not None
+        else None
+    )
+
+    gaps: list[tuple[date, date]] = []
+    if first_date is not None and last_date is not None:
+        parsed_periods = [PricePeriod.from_dict(p) for p in periods]
+        gaps = _uncovered_ranges(first_date, last_date, parsed_periods)
+
+    is_de = (hass.config.language or "").lower().startswith("de")
+    if gaps:
+        missing_text = ", ".join(
+            f"{s.strftime('%d.%m.%Y')} – {e.strftime('%d.%m.%Y')}" for s, e in gaps
+        )
+    elif first_date is not None and last_date is not None:
+        missing_text = "Keine (alles abgedeckt)" if is_de else "None (all covered)"
+    else:
+        missing_text = "-"
+
+    placeholders = {
+        "first_date": first_date.strftime("%d.%m.%Y") if first_date else "-",
+        "missing": missing_text,
+    }
+
     if user_input is not None:
-        return user_input
+        return user_input, placeholders
+
     price = await _async_energy_dashboard_price(hass, source_statistic, cost_statistic)
-    return {CONF_PERIOD_PRICE: price}
+    suggested: dict[str, Any] = {CONF_PERIOD_PRICE: price}
+    if gaps:
+        gap_start, gap_end = gaps[0]
+        suggested[CONF_PERIOD_START] = gap_start.isoformat()
+        if last_date is not None and gap_end < last_date:
+            suggested[CONF_PERIOD_END] = gap_end.isoformat()
+    elif first_date is not None and not periods:
+        suggested[CONF_PERIOD_START] = first_date.isoformat()
+
+    return suggested, placeholders
 
 
 def _parse_cutoff(value: str) -> str | None:
@@ -285,10 +351,12 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
                 user_input = None
 
-        suggested = await _async_period_suggested(
+        suggested, placeholders = await _async_period_context(
             self.hass,
             self._data[CONF_SOURCE_STATISTIC],
             self._data[CONF_COST_STATISTIC],
+            self._data.get(CONF_CUTOFF),
+            self._periods,
             user_input,
         )
         schema = self.add_suggested_values_to_schema(
@@ -299,8 +367,9 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=schema,
             errors=errors,
             description_placeholders={
+                **placeholders,
                 "periods": "\n".join(f"- {_period_label(p)}" for p in _sorted_periods(self._periods))
-                or "-"
+                or "-",
             },
         )
 
@@ -351,10 +420,12 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
             else:
                 self._periods.append(period)
                 return await self.async_step_init()
-        suggested = await _async_period_suggested(
+        suggested, placeholders = await _async_period_context(
             self.hass,
             self.config_entry.data[CONF_SOURCE_STATISTIC],
             self.config_entry.data[CONF_COST_STATISTIC],
+            self._cutoff,
+            self._periods,
             user_input,
         )
         return self.async_show_form(
@@ -363,7 +434,7 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
                 _period_schema(include_back=True), suggested
             ),
             errors=errors,
-            description_placeholders=self._summary(),
+            description_placeholders={**self._summary(), **placeholders},
         )
 
     async def async_step_remove_period(

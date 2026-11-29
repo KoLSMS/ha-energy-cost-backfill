@@ -19,7 +19,7 @@
       },
       "period": {
         "title": "Price period",
-        "description": "Enter the price per kWh (or m³ for gas/water) that was valid in this period. Leave the end date empty for an open end.\n\nℹ️ Clicking OK will **not** change anything in your database yet. Afterwards you can run **Calculate preview** first before writing any costs.\n\nPeriods so far:\n{periods}",
+        "description": "Enter the price per kWh (or m³ for gas/water) that was valid in this period. Leave the end date empty for an open end.\n\n**First energy data:** {first_date}\n**Still uncovered before cutoff:** {missing}\n\nℹ️ Clicking OK will **not** change anything in your database yet. Afterwards you can run **Calculate preview** first before writing any costs.\n\nPeriods so far:\n{periods}",
         "data": {
           "start": "Valid from",
           "end": "Valid until (inclusive)",
@@ -56,7 +56,7 @@
       },
       "add_period": {
         "title": "Add price period",
-        "description": "Existing periods:\n{periods}",
+        "description": "**First energy data:** {first_date}\n**Still uncovered before cutoff:** {missing}\n\nExisting periods:\n{periods}",
         "data": {
           "start": "Valid from",
           "end": "Valid until (inclusive)",
