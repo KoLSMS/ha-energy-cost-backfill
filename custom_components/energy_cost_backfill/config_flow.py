@@ -1,0 +1,327 @@
+"""Config and options flow for Energy Cost Backfill."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.components.recorder.statistics import async_list_statistic_ids
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.const import CONF_NAME
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import selector
+from homeassistant.util import dt as dt_util
+
+from .backfill import PricePeriod, async_find_first_hour, floor_to_hour
+from .const import (
+    CONF_ADD_ANOTHER,
+    CONF_COST_STATISTIC,
+    CONF_CUTOFF,
+    CONF_PERIOD_END,
+    CONF_PERIOD_PRICE,
+    CONF_PERIOD_START,
+    CONF_PERIODS,
+    CONF_REMOVE,
+    CONF_SOURCE_STATISTIC,
+    DOMAIN,
+)
+
+SOURCE_UNIT_CLASSES = {"energy", "volume"}
+
+
+async def _async_statistic_options(
+    hass: HomeAssistant, *, source: bool
+) -> list[selector.SelectOptionDict]:
+    """Build select options from all statistics that have a sum."""
+    stats = await async_list_statistic_ids(hass, statistic_type="sum")
+    all_options: list[selector.SelectOptionDict] = []
+    filtered: list[selector.SelectOptionDict] = []
+    for stat in stats:
+        statistic_id = stat["statistic_id"]
+        unit = stat.get("statistics_unit_of_measurement") or ""
+        name = stat.get("name") or statistic_id
+        option = selector.SelectOptionDict(
+            value=statistic_id, label=f"{name} ({statistic_id}) [{unit}]"
+        )
+        all_options.append(option)
+        is_source = stat.get("unit_class") in SOURCE_UNIT_CLASSES
+        if is_source == source:
+            filtered.append(option)
+    result = filtered or all_options
+    return sorted(result, key=lambda o: o["label"].lower())
+
+
+def _parse_cutoff(value: str) -> str | None:
+    """Selector returns local naive 'YYYY-MM-DD HH:MM:SS'."""
+    parsed = dt_util.parse_datetime(value)
+    if parsed is None:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
+    return floor_to_hour(parsed).isoformat()
+
+
+def _cutoff_default(value: str | None) -> str | None:
+    if not value or (parsed := dt_util.parse_datetime(value)) is None:
+        return None
+    return dt_util.as_local(parsed).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _period_schema() -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required(CONF_PERIOD_START): selector.DateSelector(),
+            vol.Optional(CONF_PERIOD_END): selector.DateSelector(),
+            vol.Required(CONF_PERIOD_PRICE): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=-10, max=10, step=0.00001, mode=selector.NumberSelectorMode.BOX
+                )
+            ),
+        }
+    )
+
+
+def _validate_period(
+    user_input: dict[str, Any], existing: list[dict[str, Any]]
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Return (stored period, error key)."""
+    period_dict = {
+        CONF_PERIOD_START: user_input[CONF_PERIOD_START],
+        CONF_PERIOD_END: user_input.get(CONF_PERIOD_END) or None,
+        CONF_PERIOD_PRICE: float(user_input[CONF_PERIOD_PRICE]),
+    }
+    try:
+        period = PricePeriod.from_dict(period_dict)
+    except ValueError:
+        return None, "invalid_date"
+    if period.end is not None and period.end < period.start:
+        return None, "end_before_start"
+    if any(period.overlaps(PricePeriod.from_dict(p)) for p in existing):
+        return None, "overlap"
+    return period_dict, None
+
+
+def _sorted_periods(periods: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(periods, key=lambda p: p[CONF_PERIOD_START])
+
+
+def _period_label(period: dict[str, Any]) -> str:
+    start = date.fromisoformat(period[CONF_PERIOD_START]).strftime("%d.%m.%Y")
+    end = (
+        date.fromisoformat(period[CONF_PERIOD_END]).strftime("%d.%m.%Y")
+        if period.get(CONF_PERIOD_END)
+        else "…"
+    )
+    return f"{start} – {end}: {period[CONF_PERIOD_PRICE]}"
+
+
+class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Handle the initial setup."""
+
+    VERSION = 1
+
+    def __init__(self) -> None:
+        self._data: dict[str, Any] = {}
+        self._periods: list[dict[str, Any]] = []
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return EnergyCostBackfillOptionsFlow()
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Choose source and target statistic."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input[CONF_SOURCE_STATISTIC] == user_input[CONF_COST_STATISTIC]:
+                errors["base"] = "same_statistic"
+            else:
+                await self.async_set_unique_id(user_input[CONF_COST_STATISTIC])
+                self._abort_if_unique_id_configured()
+                self._data.update(user_input)
+                return await self.async_step_cutoff()
+
+        source_options = await _async_statistic_options(self.hass, source=True)
+        cost_options = await _async_statistic_options(self.hass, source=False)
+        if not source_options:
+            return self.async_abort(reason="no_statistics")
+
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_NAME, default="Grid cost backfill"): selector.TextSelector(),
+                vol.Required(CONF_SOURCE_STATISTIC): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=source_options, mode=selector.SelectSelectorMode.DROPDOWN
+                    )
+                ),
+                vol.Required(CONF_COST_STATISTIC): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=cost_options, mode=selector.SelectSelectorMode.DROPDOWN
+                    )
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input or {}),
+            errors=errors,
+        )
+
+    async def async_step_cutoff(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Choose the date from which real cost statistics exist."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if (cutoff := _parse_cutoff(user_input[CONF_CUTOFF])) is None:
+                errors[CONF_CUTOFF] = "invalid_date"
+            else:
+                self._data[CONF_CUTOFF] = cutoff
+                return await self.async_step_period()
+
+        first = await async_find_first_hour(self.hass, self._data[CONF_COST_STATISTIC])
+        default = _cutoff_default(first.isoformat()) if first else None
+        schema = vol.Schema({vol.Required(CONF_CUTOFF): selector.DateTimeSelector()})
+        return self.async_show_form(
+            step_id="cutoff",
+            data_schema=self.add_suggested_values_to_schema(
+                schema, {CONF_CUTOFF: default} if default else {}
+            ),
+            errors=errors,
+            description_placeholders={"detected": default or "-"},
+        )
+
+    async def async_step_period(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Add price periods."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            period, error = _validate_period(user_input, self._periods)
+            if error:
+                errors["base"] = error
+            else:
+                self._periods.append(period)
+                if not user_input.get(CONF_ADD_ANOTHER):
+                    return self.async_create_entry(
+                        title=self._data.pop(CONF_NAME),
+                        data=self._data,
+                        options={
+                            CONF_CUTOFF: self._data[CONF_CUTOFF],
+                            CONF_PERIODS: _sorted_periods(self._periods),
+                        },
+                    )
+                user_input = None
+
+        schema = _period_schema().extend(
+            {vol.Optional(CONF_ADD_ANOTHER, default=False): selector.BooleanSelector()}
+        )
+        return self.async_show_form(
+            step_id="period",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input or {}),
+            errors=errors,
+            description_placeholders={
+                "periods": "\n".join(f"- {_period_label(p)}" for p in _sorted_periods(self._periods))
+                or "-"
+            },
+        )
+
+
+class EnergyCostBackfillOptionsFlow(OptionsFlow):
+    """Manage price periods and cutoff."""
+
+    def __init__(self) -> None:
+        self._periods: list[dict[str, Any]] | None = None
+        self._cutoff: str | None = None
+
+    def _ensure_loaded(self) -> None:
+        if self._periods is None:
+            self._periods = list(self.config_entry.options.get(CONF_PERIODS, []))
+            self._cutoff = self.config_entry.options.get(
+                CONF_CUTOFF, self.config_entry.data.get(CONF_CUTOFF)
+            )
+
+    def _summary(self) -> dict[str, str]:
+        assert self._periods is not None
+        return {
+            "periods": "\n".join(f"- {_period_label(p)}" for p in _sorted_periods(self._periods))
+            or "-",
+            "cutoff": _cutoff_default(self._cutoff) or "-",
+        }
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        self._ensure_loaded()
+        menu = ["add_period", "cutoff", "save"]
+        if self._periods:
+            menu.insert(1, "remove_period")
+        return self.async_show_menu(
+            step_id="init", menu_options=menu, description_placeholders=self._summary()
+        )
+
+    async def async_step_add_period(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        self._ensure_loaded()
+        assert self._periods is not None
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            period, error = _validate_period(user_input, self._periods)
+            if error:
+                errors["base"] = error
+            else:
+                self._periods.append(period)
+                return await self.async_step_init()
+        return self.async_show_form(
+            step_id="add_period",
+            data_schema=self.add_suggested_values_to_schema(_period_schema(), user_input or {}),
+            errors=errors,
+            description_placeholders=self._summary(),
+        )
+
+    async def async_step_remove_period(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        self._ensure_loaded()
+        assert self._periods is not None
+        if user_input is not None:
+            remove = set(user_input.get(CONF_REMOVE, []))
+            self._periods = [
+                p for i, p in enumerate(_sorted_periods(self._periods)) if str(i) not in remove
+            ]
+            return await self.async_step_init()
+        options = [
+            selector.SelectOptionDict(value=str(i), label=_period_label(p))
+            for i, p in enumerate(_sorted_periods(self._periods))
+        ]
+        return self.async_show_form(
+            step_id="remove_period",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(CONF_REMOVE, default=[]): selector.SelectSelector(
+                        selector.SelectSelectorConfig(options=options, multiple=True)
+                    )
+                }
+            ),
+        )
+
+    async def async_step_cutoff(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        self._ensure_loaded()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if (cutoff := _parse_cutoff(user_input[CONF_CUTOFF])) is None:
+                errors[CONF_CUTOFF] = "invalid_date"
+            else:
+                self._cutoff = cutoff
+                return await self.async_step_init()
+        schema = vol.Schema({vol.Required(CONF_CUTOFF): selector.DateTimeSelector()})
+        return self.async_show_form(
+            step_id="cutoff",
+            data_schema=self.add_suggested_values_to_schema(
+                schema, {CONF_CUTOFF: _cutoff_default(self._cutoff)}
+            ),
+            errors=errors,
+        )
+
+    async def async_step_save(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        self._ensure_loaded()
+        return self.async_create_entry(
+            data={CONF_CUTOFF: self._cutoff, CONF_PERIODS: _sorted_periods(self._periods or [])}
+        )

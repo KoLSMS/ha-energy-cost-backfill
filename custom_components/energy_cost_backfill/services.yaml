@@ -1,0 +1,12 @@
+run:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: energy_cost_backfill
+    dry_run:
+      required: false
+      default: true
+      selector:
+        boolean:

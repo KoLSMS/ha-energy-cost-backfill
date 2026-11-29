@@ -1,0 +1,13 @@
+{
+  "domain": "energy_cost_backfill",
+  "name": "Energy Cost Backfill",
+  "codeowners": ["@KoLSMS"],
+  "config_flow": true,
+  "dependencies": ["recorder"],
+  "documentation": "https://github.com/KoLSMS/ha-energy-cost-backfill",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/KoLSMS/ha-energy-cost-backfill/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

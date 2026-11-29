@@ -1,0 +1,326 @@
+"""Core logic: recalculate historic cost statistics from energy statistics.
+
+How it works
+------------
+The energy dashboard computes the costs of a period as the difference of the
+``sum`` column of the cost statistic (e.g. ``sensor.grid_consumption_cost``).
+Before a price was configured this statistic simply did not exist.
+
+For every hour *before* the configured cutoff we
+
+1. take the hourly energy delta of the source statistic (in kWh / m³),
+2. multiply it with the price that was valid on that (local) day,
+3. write a running total as new ``sum`` into the cost statistic.
+
+All already existing rows of the cost statistic starting at the cutoff are
+shifted by ``new_total - old_sum_before_cutoff`` so that the statistic stays
+continuous and the first real hour does not show a negative/huge jump.
+
+Because the cutoff is fixed, running the backfill again is idempotent:
+already imported hours are overwritten with the same values and the
+adjustment becomes ``0`` (or the difference, if prices were changed).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from functools import partial
+import logging
+from typing import Any
+
+from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.statistics import (
+    async_add_external_statistics,
+    async_import_statistics,
+    get_metadata,
+    statistics_during_period,
+)
+from homeassistant.const import UnitOfEnergy, UnitOfVolume
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
+
+from .const import CONF_PERIOD_END, CONF_PERIOD_PRICE, CONF_PERIOD_START
+
+_LOGGER = logging.getLogger(__name__)
+
+# Long-term statistics cannot be older than this anyway.
+EPOCH = datetime(2000, 1, 1, tzinfo=dt_util.UTC)
+
+# Energy is normalised to kWh, gas/water to m³ so that prices are per kWh/m³.
+SOURCE_UNITS: dict[str, str] = {
+    "energy": UnitOfEnergy.KILO_WATT_HOUR,
+    "volume": UnitOfVolume.CUBIC_METERS,
+}
+
+ROUND_DIGITS = 6
+
+
+class BackfillError(HomeAssistantError):
+    """Raised when the backfill cannot be performed."""
+
+
+@dataclass(frozen=True, slots=True)
+class PricePeriod:
+    """A price that was valid between two dates (both inclusive)."""
+
+    start: date
+    end: date | None
+    price: float
+
+    def covers(self, day: date) -> bool:
+        """Return True if the period covers the given local day."""
+        return self.start <= day and (self.end is None or day <= self.end)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> PricePeriod:
+        """Create from stored config entry data."""
+        end = data.get(CONF_PERIOD_END)
+        return cls(
+            start=date.fromisoformat(data[CONF_PERIOD_START]),
+            end=date.fromisoformat(end) if end else None,
+            price=float(data[CONF_PERIOD_PRICE]),
+        )
+
+    def overlaps(self, other: PricePeriod) -> bool:
+        """Return True if both periods share at least one day."""
+        self_end = self.end or date.max
+        other_end = other.end or date.max
+        return self.start <= other_end and other.start <= self_end
+
+
+@dataclass(slots=True)
+class BackfillResult:
+    """Result of a (simulated) backfill run."""
+
+    dry_run: bool
+    source_statistic: str
+    cost_statistic: str
+    cutoff: datetime
+    executed_at: datetime
+    unit: str | None = None
+    first_hour: datetime | None = None
+    last_hour: datetime | None = None
+    hours: int = 0
+    hours_without_price: int = 0
+    energy: float = 0.0
+    energy_without_price: float = 0.0
+    cost: float = 0.0
+    previous_sum_before_cutoff: float = 0.0
+    adjustment: float = 0.0
+    neutralised_rows: int = 0
+    rows_after_cutoff: bool = False
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return a JSON serialisable representation."""
+        return {
+            "dry_run": self.dry_run,
+            "source_statistic": self.source_statistic,
+            "cost_statistic": self.cost_statistic,
+            "cutoff": self.cutoff.isoformat(),
+            "executed_at": self.executed_at.isoformat(),
+            "unit": self.unit,
+            "first_hour": self.first_hour.isoformat() if self.first_hour else None,
+            "last_hour": self.last_hour.isoformat() if self.last_hour else None,
+            "hours": self.hours,
+            "hours_without_price": self.hours_without_price,
+            "energy": round(self.energy, 3),
+            "energy_without_price": round(self.energy_without_price, 3),
+            "cost": round(self.cost, 2),
+            "previous_sum_before_cutoff": round(self.previous_sum_before_cutoff, 2),
+            "adjustment": round(self.adjustment, 2),
+            "neutralised_rows": self.neutralised_rows,
+            "rows_after_cutoff": self.rows_after_cutoff,
+        }
+
+
+def _to_datetime(value: float | datetime) -> datetime:
+    """Statistic rows contain timestamps (new HA) or datetimes (old HA)."""
+    if isinstance(value, datetime):
+        return dt_util.as_utc(value)
+    return dt_util.utc_from_timestamp(value)
+
+
+def floor_to_hour(value: datetime) -> datetime:
+    """Return the start of the UTC hour (statistics are UTC hour aligned)."""
+    return dt_util.as_utc(value).replace(minute=0, second=0, microsecond=0)
+
+
+async def _async_get_metadata(hass: HomeAssistant, statistic_id: str) -> dict[str, Any]:
+    """Return the stored metadata of a statistic."""
+    metadata = await get_instance(hass).async_add_executor_job(
+        partial(get_metadata, hass, statistic_ids={statistic_id})
+    )
+    if statistic_id not in metadata:
+        raise BackfillError(f"No long-term statistics found for '{statistic_id}'")
+    return dict(metadata[statistic_id][1])
+
+
+async def _async_sums(
+    hass: HomeAssistant,
+    statistic_id: str,
+    start: datetime,
+    end: datetime,
+    *,
+    period: str = "hour",
+    units: dict[str, str] | None = None,
+) -> list[tuple[datetime, float]]:
+    """Return (start, sum) tuples for start <= row.start < end."""
+    stats = await get_instance(hass).async_add_executor_job(
+        statistics_during_period,
+        hass,
+        start,
+        end,
+        {statistic_id},
+        period,
+        units,
+        {"sum"},
+    )
+    rows: list[tuple[datetime, float]] = []
+    for row in stats.get(statistic_id, []):
+        if (value := row.get("sum")) is None:
+            continue
+        rows.append((_to_datetime(row["start"]), float(value)))
+    return rows
+
+
+async def async_find_first_hour(hass: HomeAssistant, statistic_id: str) -> datetime | None:
+    """Return the first hour for which the statistic has data."""
+    now = dt_util.utcnow()
+    monthly = await _async_sums(hass, statistic_id, EPOCH, now, period="month")
+    if not monthly:
+        return None
+    month_start = monthly[0][0]
+    hourly = await _async_sums(
+        hass, statistic_id, month_start - timedelta(days=1), month_start + timedelta(days=33)
+    )
+    return hourly[0][0] if hourly else month_start
+
+
+def _price_for(day: date, periods: Iterable[PricePeriod]) -> float | None:
+    for period in periods:
+        if period.covers(day):
+            return period.price
+    return None
+
+
+async def async_backfill(
+    hass: HomeAssistant,
+    *,
+    source_statistic: str,
+    cost_statistic: str,
+    cutoff: datetime,
+    periods: list[PricePeriod],
+    dry_run: bool,
+) -> BackfillResult:
+    """Calculate and (unless dry_run) write the historic cost statistics."""
+    cutoff = floor_to_hour(cutoff)
+    result = BackfillResult(
+        dry_run=dry_run,
+        source_statistic=source_statistic,
+        cost_statistic=cost_statistic,
+        cutoff=cutoff,
+        executed_at=dt_util.utcnow(),
+    )
+
+    await _async_get_metadata(hass, source_statistic)
+    cost_meta = await _async_get_metadata(hass, cost_statistic)
+    result.unit = cost_meta.get("unit_of_measurement")
+
+    # --- 1. Energy per hour before the cutoff --------------------------------
+    source_rows = await _async_sums(
+        hass, source_statistic, EPOCH, cutoff, units=SOURCE_UNITS
+    )
+    if not source_rows:
+        raise BackfillError(
+            f"'{source_statistic}' has no statistics before {cutoff.isoformat()}"
+        )
+
+    cumulative = 0.0
+    previous_sum: float | None = None
+    # start -> cumulative cost after this hour
+    new_sums: dict[datetime, float] = {}
+    for start, value in source_rows:
+        if start >= cutoff:
+            break
+        # The very first row has no predecessor -> treat it as zero consumption.
+        delta = 0.0 if previous_sum is None else value - previous_sum
+        previous_sum = value
+
+        price = _price_for(dt_util.as_local(start).date(), periods)
+        if price is None:
+            result.hours_without_price += 1
+            result.energy_without_price += delta
+        else:
+            cumulative += delta * price
+
+        result.hours += 1
+        result.energy += delta
+        new_sums[start] = round(cumulative, ROUND_DIGITS)
+
+    result.first_hour = source_rows[0][0]
+    result.last_hour = max(new_sums) if new_sums else None
+    result.cost = cumulative
+
+    # --- 2. Existing cost rows ----------------------------------------------
+    existing_before = await _async_sums(hass, cost_statistic, EPOCH, cutoff)
+    result.previous_sum_before_cutoff = existing_before[-1][1] if existing_before else 0.0
+
+    # Rows that exist (e.g. from a former manual import) at hours where the
+    # source has no data would cause spikes -> give them the running total.
+    sorted_new = sorted(new_sums.items())
+    for start, _ in existing_before:
+        if start in new_sums:
+            continue
+        carried = 0.0
+        for new_start, new_value in sorted_new:
+            if new_start > start:
+                break
+            carried = new_value
+        new_sums[start] = carried
+        result.neutralised_rows += 1
+
+    after = await _async_sums(
+        hass, cost_statistic, cutoff, dt_util.utcnow() + timedelta(hours=1)
+    )
+    result.rows_after_cutoff = bool(after)
+    result.adjustment = round(cumulative - result.previous_sum_before_cutoff, ROUND_DIGITS)
+
+    _LOGGER.debug("Backfill result for %s: %s", cost_statistic, result.as_dict())
+
+    if dry_run:
+        return result
+
+    # --- 3. Write ------------------------------------------------------------
+    instance = get_instance(hass)
+
+    if result.rows_after_cutoff and result.adjustment != 0:
+        instance.async_adjust_statistics(
+            cost_statistic, cutoff, result.adjustment, result.unit
+        )
+
+    statistics = [
+        {"start": start, "sum": value, "state": value}
+        for start, value in sorted(new_sums.items())
+    ]
+    if ":" in cost_statistic:
+        async_add_external_statistics(hass, cost_meta, statistics)
+    else:
+        async_import_statistics(hass, cost_meta, statistics)
+
+    if hasattr(instance, "async_block_till_done"):
+        await instance.async_block_till_done()
+    else:  # pragma: no cover - older recorder versions
+        await hass.async_add_executor_job(instance.block_till_done)
+
+    _LOGGER.info(
+        "Backfilled %s hours (%.2f %s) into %s, adjusted later rows by %.2f",
+        len(statistics),
+        result.cost,
+        result.unit,
+        cost_statistic,
+        result.adjustment,
+    )
+    return result

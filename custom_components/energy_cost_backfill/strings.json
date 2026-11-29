@@ -1,0 +1,107 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Choose statistics",
+        "description": "Select the energy statistic (e.g. grid consumption meter) and the cost statistic that the energy dashboard created when you configured the price (usually `sensor.<name>_cost`, for feed-in `sensor.<name>_compensation`).",
+        "data": {
+          "name": "Name",
+          "source_statistic": "Energy statistic (source)",
+          "cost_statistic": "Cost statistic (target)"
+        }
+      },
+      "cutoff": {
+        "title": "Cutoff",
+        "description": "From when on are the costs recorded correctly by Home Assistant? Everything **before** this point will be recalculated and overwritten. Usually this is the moment you entered the price in the energy dashboard.\n\nFirst data point found in the cost statistic: **{detected}**\n\n⚠️ If you already entered values manually, the detected date is your earliest manual value – please correct it.",
+        "data": {
+          "cutoff": "Cutoff (exclusive)"
+        }
+      },
+      "period": {
+        "title": "Price period",
+        "description": "Enter the price per kWh (or m³ for gas/water) that was valid in this period. Leave the end date empty for an open end.\n\nPeriods so far:\n{periods}",
+        "data": {
+          "start": "Valid from",
+          "end": "Valid until (inclusive)",
+          "price": "Price per unit",
+          "add_another": "Add another period"
+        }
+      }
+    },
+    "error": {
+      "same_statistic": "Source and target must be different.",
+      "invalid_date": "Invalid date.",
+      "end_before_start": "End date is before the start date.",
+      "overlap": "The period overlaps an existing period."
+    },
+    "abort": {
+      "already_configured": "This cost statistic is already configured.",
+      "no_statistics": "No statistics with a sum were found."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Settings",
+        "description": "Cutoff: **{cutoff}**\n\nPrice periods:\n{periods}",
+        "menu_options": {
+          "add_period": "Add price period",
+          "remove_period": "Remove price periods",
+          "cutoff": "Change cutoff",
+          "save": "Save"
+        }
+      },
+      "add_period": {
+        "title": "Add price period",
+        "description": "Existing periods:\n{periods}",
+        "data": {
+          "start": "Valid from",
+          "end": "Valid until (inclusive)",
+          "price": "Price per unit"
+        }
+      },
+      "remove_period": {
+        "title": "Remove price periods",
+        "data": {
+          "remove": "Periods to remove"
+        }
+      },
+      "cutoff": {
+        "title": "Change cutoff",
+        "data": {
+          "cutoff": "Cutoff (exclusive)"
+        }
+      }
+    },
+    "error": {
+      "invalid_date": "Invalid date.",
+      "end_before_start": "End date is before the start date.",
+      "overlap": "The period overlaps an existing period."
+    }
+  },
+  "entity": {
+    "button": {
+      "preview": { "name": "Calculate preview" },
+      "execute": { "name": "Write costs" }
+    },
+    "sensor": {
+      "calculated_cost": { "name": "Calculated historic costs" }
+    }
+  },
+  "services": {
+    "run": {
+      "name": "Backfill costs",
+      "description": "Calculates the historic costs and writes them into the cost statistic.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Configuration",
+          "description": "The Energy Cost Backfill entry to run."
+        },
+        "dry_run": {
+          "name": "Preview only",
+          "description": "Only calculate, do not write anything."
+        }
+      }
+    }
+  }
+}
