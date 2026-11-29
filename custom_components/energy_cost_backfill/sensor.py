@@ -2,16 +2,27 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import BackfillConfigEntry, BackfillManager
 from .button import device_info
-from .const import signal_result_updated
+from .const import CONF_PERIOD_END, CONF_PERIOD_PRICE, CONF_PERIOD_START, CONF_PERIODS, signal_result_updated
+
+MAX_STATE_LENGTH = 255
+
+
+def _truncate_state(value: str) -> str:
+    if len(value) <= MAX_STATE_LENGTH:
+        return value
+    return f"{value[: MAX_STATE_LENGTH - 1]}…"
 
 
 async def async_setup_entry(
@@ -19,8 +30,14 @@ async def async_setup_entry(
     entry: BackfillConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up the result sensor."""
-    async_add_entities([BackfillResultSensor(hass, entry)])
+    """Set up the result and configuration overview sensors."""
+    async_add_entities(
+        [
+            BackfillResultSensor(hass, entry),
+            BackfillPeriodSensor(hass, entry),
+            BackfillPricesSensor(entry),
+        ]
+    )
 
 
 class BackfillResultSensor(SensorEntity):
@@ -68,3 +85,80 @@ class BackfillResultSensor(SensorEntity):
         if (result := self._manager.last_result) is not None:
             attrs.update(result.as_dict())
         return attrs
+
+
+class BackfillPeriodSensor(SensorEntity):
+    """Displays the configured start and cutoff window."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "recalculation_period"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:calendar-range"
+
+    def __init__(self, hass: HomeAssistant, entry: BackfillConfigEntry) -> None:
+        self._hass = hass
+        self._manager: BackfillManager = entry.runtime_data
+        self._attr_unique_id = f"{entry.entry_id}_recalculation_period"
+        self._attr_device_info = device_info(entry)
+
+    @property
+    def native_value(self) -> str:
+        start = self._manager.start
+        if start is not None:
+            start_str = dt_util.as_local(start).strftime("%d.%m.%Y %H:%M")
+        else:
+            is_de = (self._hass.config.language or "").lower().startswith("de")
+            start_str = "Beginn" if is_de else "Beginning"
+        cutoff_str = dt_util.as_local(self._manager.cutoff).strftime("%d.%m.%Y %H:%M")
+        return _truncate_state(f"{start_str} – {cutoff_str}")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "source_statistic": self._manager.source_statistic,
+            "cost_statistic": self._manager.cost_statistic,
+            "start": self._manager.start.isoformat() if self._manager.start else None,
+            "cutoff": self._manager.cutoff.isoformat(),
+        }
+
+
+class BackfillPricesSensor(SensorEntity):
+    """Displays the configured price periods."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "price_periods"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:cash-multiple"
+
+    def __init__(self, entry: BackfillConfigEntry) -> None:
+        self._entry = entry
+        self._manager: BackfillManager = entry.runtime_data
+        self._attr_unique_id = f"{entry.entry_id}_price_periods"
+        self._attr_device_info = device_info(entry)
+
+    @property
+    def native_value(self) -> str:
+        periods = sorted(
+            self._entry.options.get(CONF_PERIODS, []),
+            key=lambda p: p[CONF_PERIOD_START],
+        )
+        if not periods:
+            return "-"
+        parts: list[str] = []
+        for p in periods:
+            start = date.fromisoformat(p[CONF_PERIOD_START]).strftime("%d.%m.%Y")
+            end = (
+                date.fromisoformat(p[CONF_PERIOD_END]).strftime("%d.%m.%Y")
+                if p.get(CONF_PERIOD_END)
+                else "…"
+            )
+            parts.append(f"{start}–{end}: {p[CONF_PERIOD_PRICE]}")
+        return _truncate_state(" | ".join(parts))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "source_statistic": self._manager.source_statistic,
+            "cost_statistic": self._manager.cost_statistic,
+            "periods": self._entry.options.get(CONF_PERIODS, []),
+        }

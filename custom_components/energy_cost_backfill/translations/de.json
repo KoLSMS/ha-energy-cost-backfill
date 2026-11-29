@@ -115,7 +115,9 @@
       "execute": { "name": "Kosten nachtragen" }
     },
     "sensor": {
-      "calculated_cost": { "name": "Berechnete historische Kosten" }
+      "calculated_cost": { "name": "Berechnete historische Kosten" },
+      "recalculation_period": { "name": "Eingestellter Zeitraum" },
+      "price_periods": { "name": "Eingestellte Preiszeiträume" }
     }
   },
   "services": {

@@ -115,7 +115,9 @@
       "execute": { "name": "Write costs" }
     },
     "sensor": {
-      "calculated_cost": { "name": "Calculated historic costs" }
+      "calculated_cost": { "name": "Calculated historic costs" },
+      "recalculation_period": { "name": "Configured period" },
+      "price_periods": { "name": "Configured price periods" }
     }
   },
   "services": {
