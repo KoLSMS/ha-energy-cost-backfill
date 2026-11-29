@@ -53,6 +53,49 @@ async def _async_statistic_options(
     return sorted(result, key=lambda o: o["label"].lower())
 
 
+DEFAULT_PRICE_FALLBACK = -10.0
+
+
+async def _async_energy_dashboard_price(
+    hass: HomeAssistant, source_statistic: str, cost_statistic: str
+) -> float:
+    """Return the configured price from the energy dashboard, or -10 as fallback."""
+    try:
+        from homeassistant.components.energy.data import async_get_manager
+
+        manager = await async_get_manager(hass)
+        energy_sources = (manager.data or {}).get("energy_sources", [])
+    except Exception:  # pragma: no cover - energy component unavailable
+        return DEFAULT_PRICE_FALLBACK
+
+    items: list[dict[str, Any]] = []
+    for source in energy_sources:
+        if source.get("type") == "grid":
+            items.extend(source.get("flow_from", []))
+            items.extend(source.get("flow_to", []))
+        else:
+            items.append(source)
+
+    for item in items:
+        matches_cost = cost_statistic in (item.get("stat_cost"), item.get("stat_compensation"))
+        matches_source = source_statistic in (
+            item.get("stat_energy_from"),
+            item.get("stat_energy_to"),
+        )
+        if not (matches_cost or matches_source):
+            continue
+        if (number_price := item.get("number_energy_price")) is not None:
+            return float(number_price)
+        if entity_id := item.get("entity_energy_price"):
+            if (state := hass.states.get(entity_id)) is not None:
+                try:
+                    return float(state.state)
+                except (TypeError, ValueError):
+                    pass
+
+    return DEFAULT_PRICE_FALLBACK
+
+
 def _parse_cutoff(value: str) -> str | None:
     """Selector returns local naive 'YYYY-MM-DD HH:MM:SS'."""
     parsed = dt_util.parse_datetime(value)
@@ -212,9 +255,19 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
                 user_input = None
 
-        schema = _period_schema(include_add_another=True)
-        if user_input:
-            schema = self.add_suggested_values_to_schema(schema, user_input)
+        suggested: dict[str, Any]
+        if user_input is not None:
+            suggested = user_input
+        else:
+            price = await _async_energy_dashboard_price(
+                self.hass,
+                self._data[CONF_SOURCE_STATISTIC],
+                self._data[CONF_COST_STATISTIC],
+            )
+            suggested = {CONF_PERIOD_PRICE: price}
+        schema = self.add_suggested_values_to_schema(
+            _period_schema(include_add_another=True), suggested
+        )
         return self.async_show_form(
             step_id="period",
             data_schema=schema,
