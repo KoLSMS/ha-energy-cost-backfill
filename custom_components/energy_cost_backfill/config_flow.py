@@ -102,6 +102,19 @@ async def _async_energy_dashboard_price(
     return DEFAULT_PRICE_FALLBACK
 
 
+async def _async_period_suggested(
+    hass: HomeAssistant,
+    source_statistic: str,
+    cost_statistic: str,
+    user_input: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Return suggested values for the period form."""
+    if user_input is not None:
+        return user_input
+    price = await _async_energy_dashboard_price(hass, source_statistic, cost_statistic)
+    return {CONF_PERIOD_PRICE: price}
+
+
 def _parse_cutoff(value: str) -> str | None:
     """Selector returns local naive 'YYYY-MM-DD HH:MM:SS'."""
     parsed = dt_util.parse_datetime(value)
@@ -261,16 +274,12 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
                 user_input = None
 
-        suggested: dict[str, Any]
-        if user_input is not None:
-            suggested = user_input
-        else:
-            price = await _async_energy_dashboard_price(
-                self.hass,
-                self._data[CONF_SOURCE_STATISTIC],
-                self._data[CONF_COST_STATISTIC],
-            )
-            suggested = {CONF_PERIOD_PRICE: price}
+        suggested = await _async_period_suggested(
+            self.hass,
+            self._data[CONF_SOURCE_STATISTIC],
+            self._data[CONF_COST_STATISTIC],
+            user_input,
+        )
         schema = self.add_suggested_values_to_schema(
             _period_schema(include_add_another=True), suggested
         )
@@ -329,9 +338,15 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
             else:
                 self._periods.append(period)
                 return await self.async_step_init()
+        suggested = await _async_period_suggested(
+            self.hass,
+            self.config_entry.data[CONF_SOURCE_STATISTIC],
+            self.config_entry.data[CONF_COST_STATISTIC],
+            user_input,
+        )
         return self.async_show_form(
             step_id="add_period",
-            data_schema=self.add_suggested_values_to_schema(_period_schema(), user_input or {}),
+            data_schema=self.add_suggested_values_to_schema(_period_schema(), suggested),
             errors=errors,
             description_placeholders=self._summary(),
         )
