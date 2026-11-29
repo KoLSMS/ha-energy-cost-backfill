@@ -1,9 +1,17 @@
-# Energy Cost Backfill for Home Assistant
+<p align="center">
+  <img src="custom_components/energy_cost_backfill/brand/icon.png" alt="Energy Cost Backfill" width="128" />
+</p>
 
-[![Marketplace](https://img.shields.io/badge/Home%20Assistant-Marketplace-41BDF5.svg)](https://www.home-assistant.io/)
-[![Validate](https://github.com/KoLSMS/ha-energy-cost-backfill/actions/workflows/validate.yml/badge.svg)](https://github.com/KoLSMS/ha-energy-cost-backfill/actions/workflows/validate.yml)
+<h1 align="center">Energy Cost Backfill for Home Assistant</h1>
 
-Fills in the costs (or feed-in compensation) in the **energy dashboard** for the time before a price per kWh was configured.
+<p align="center">
+  <a href="https://www.home-assistant.io/"><img src="https://img.shields.io/badge/Home%20Assistant-Marketplace-41BDF5.svg" alt="Marketplace" /></a>
+  <a href="https://github.com/KoLSMS/ha-energy-cost-backfill/actions/workflows/validate.yml"><img src="https://github.com/KoLSMS/ha-energy-cost-backfill/actions/workflows/validate.yml/badge.svg" alt="Validate" /></a>
+</p>
+
+<p align="center">
+  Fills in the costs (or feed-in compensation) in the <strong>energy dashboard</strong> for the time before a price per kWh was configured.
+</p>
 
 ## Why?
 
