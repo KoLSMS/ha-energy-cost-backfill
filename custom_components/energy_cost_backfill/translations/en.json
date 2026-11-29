@@ -71,6 +71,7 @@
       },
       "cutoff": {
         "title": "Change cutoff",
+        "description": "From when on are the costs recorded correctly by Home Assistant? Everything **before** this point will be recalculated and overwritten when you press **Write costs**. Everything **from** this point onwards is kept and only shifted by the backfilled total.",
         "data": {
           "cutoff": "Cutoff (exclusive)"
         }
