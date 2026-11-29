@@ -15,6 +15,7 @@ CONF_PERIOD_END = "end"
 CONF_PERIOD_PRICE = "price"
 CONF_ADD_ANOTHER = "add_another"
 CONF_BACK = "back"
+CONF_EDIT = "edit"
 CONF_REMOVE = "remove"
 
 SERVICE_RUN = "run"

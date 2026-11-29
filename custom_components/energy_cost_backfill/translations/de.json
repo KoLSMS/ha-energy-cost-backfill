@@ -51,6 +51,7 @@
         "description": "Start: **{start}**\nStichtag: **{cutoff}**\n\nPreiszeiträume:\n{periods}",
         "menu_options": {
           "add_period": "Preiszeitraum hinzufügen",
+          "edit_period": "Preiszeitraum bearbeiten",
           "remove_period": "Preiszeiträume entfernen",
           "cutoff": "Start / Stichtag ändern",
           "save": "Speichern"
@@ -59,6 +60,23 @@
       "add_period": {
         "title": "Preiszeitraum hinzufügen",
         "description": "**Erste Energiedaten:** {first_date}\n**Noch ohne Preis vor Stichtag:** {missing}\n\nVorhandene Zeiträume:\n{periods}",
+        "data": {
+          "start": "Gültig ab",
+          "end": "Gültig bis (einschließlich)",
+          "price": "Preis pro Einheit",
+          "back": "Zurück zum Menü (ohne Änderung)"
+        }
+      },
+      "edit_period": {
+        "title": "Preiszeitraum zum Bearbeiten wählen",
+        "data": {
+          "edit": "Preiszeitraum",
+          "back": "Zurück zum Menü (ohne Änderung)"
+        }
+      },
+      "edit_period_item": {
+        "title": "Preiszeitraum bearbeiten",
+        "description": "Bearbeite: **{current}**\n\nEnddatum leer lassen für „bis heute“.",
         "data": {
           "start": "Gültig ab",
           "end": "Gültig bis (einschließlich)",

@@ -51,6 +51,7 @@
         "description": "Start: **{start}**\nCutoff: **{cutoff}**\n\nPrice periods:\n{periods}",
         "menu_options": {
           "add_period": "Add price period",
+          "edit_period": "Edit price period",
           "remove_period": "Remove price periods",
           "cutoff": "Change start / cutoff",
           "save": "Save"
@@ -59,6 +60,23 @@
       "add_period": {
         "title": "Add price period",
         "description": "**First energy data:** {first_date}\n**Still uncovered before cutoff:** {missing}\n\nExisting periods:\n{periods}",
+        "data": {
+          "start": "Valid from",
+          "end": "Valid until (inclusive)",
+          "price": "Price per unit",
+          "back": "Back to menu (discard changes)"
+        }
+      },
+      "edit_period": {
+        "title": "Select price period to edit",
+        "data": {
+          "edit": "Price period",
+          "back": "Back to menu (discard changes)"
+        }
+      },
+      "edit_period_item": {
+        "title": "Edit price period",
+        "description": "Editing: **{current}**\n\nLeave the end date empty for an open end.",
         "data": {
           "start": "Valid from",
           "end": "Valid until (inclusive)",

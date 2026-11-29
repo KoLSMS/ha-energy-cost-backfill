@@ -20,6 +20,7 @@ from .const import (
     CONF_BACK,
     CONF_COST_STATISTIC,
     CONF_CUTOFF,
+    CONF_EDIT,
     CONF_PERIOD_END,
     CONF_PERIOD_PRICE,
     CONF_PERIOD_START,
@@ -407,6 +408,7 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
         self._periods: list[dict[str, Any]] | None = None
         self._start: str | None = None
         self._cutoff: str | None = None
+        self._edit_index: int | None = None
 
     def _ensure_loaded(self) -> None:
         if self._periods is None:
@@ -431,7 +433,8 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
         self._ensure_loaded()
         menu = ["add_period", "cutoff", "save"]
         if self._periods:
-            menu.insert(1, "remove_period")
+            menu.insert(1, "edit_period")
+            menu.insert(2, "remove_period")
         return self.async_show_menu(
             step_id="init", menu_options=menu, description_placeholders=self._summary()
         )
@@ -467,6 +470,90 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
             ),
             errors=errors,
             description_placeholders={**self._summary(), **placeholders},
+        )
+
+    async def async_step_edit_period(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose which price period to edit."""
+        self._ensure_loaded()
+        assert self._periods is not None
+        sorted_periods = _sorted_periods(self._periods)
+        if not sorted_periods:
+            return await self.async_step_init()
+        if len(sorted_periods) == 1 and user_input is None:
+            self._edit_index = 0
+            return await self.async_step_edit_period_item()
+
+        if user_input is not None:
+            if user_input.get(CONF_BACK):
+                return await self.async_step_init()
+            if (selected := user_input.get(CONF_EDIT)) is not None:
+                self._edit_index = int(selected)
+                return await self.async_step_edit_period_item()
+
+        options = [
+            selector.SelectOptionDict(value=str(i), label=_period_label(p))
+            for i, p in enumerate(sorted_periods)
+        ]
+        return self.async_show_form(
+            step_id="edit_period",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(CONF_EDIT, default="0"): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=options, mode=selector.SelectSelectorMode.DROPDOWN
+                        )
+                    ),
+                    vol.Optional(CONF_BACK, default=False): selector.BooleanSelector(),
+                }
+            ),
+        )
+
+    async def async_step_edit_period_item(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Edit the selected price period."""
+        self._ensure_loaded()
+        assert self._periods is not None
+        sorted_periods = _sorted_periods(self._periods)
+        if self._edit_index is None or self._edit_index >= len(sorted_periods):
+            return await self.async_step_init()
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input.get(CONF_BACK):
+                return await self.async_step_init()
+            others = [p for i, p in enumerate(sorted_periods) if i != self._edit_index]
+            period, error = _validate_period(user_input, others)
+            if error:
+                errors["base"] = error
+            else:
+                assert period is not None
+                sorted_periods[self._edit_index] = period
+                self._periods = sorted_periods
+                self._edit_index = None
+                return await self.async_step_init()
+
+        current = sorted_periods[self._edit_index]
+        suggested: dict[str, Any]
+        if user_input is not None:
+            suggested = user_input
+        else:
+            suggested = {
+                CONF_PERIOD_START: current[CONF_PERIOD_START],
+                CONF_PERIOD_PRICE: current[CONF_PERIOD_PRICE],
+            }
+            if current.get(CONF_PERIOD_END):
+                suggested[CONF_PERIOD_END] = current[CONF_PERIOD_END]
+
+        return self.async_show_form(
+            step_id="edit_period_item",
+            data_schema=self.add_suggested_values_to_schema(
+                _period_schema(include_back=True), suggested
+            ),
+            errors=errors,
+            description_placeholders={"current": _period_label(current)},
         )
 
     async def async_step_remove_period(
