@@ -70,23 +70,29 @@ async def _async_energy_dashboard_price(
 
     items: list[dict[str, Any]] = []
     for source in energy_sources:
+        items.append(source)
         if source.get("type") == "grid":
             items.extend(source.get("flow_from", []))
             items.extend(source.get("flow_to", []))
-        else:
-            items.append(source)
 
     for item in items:
-        matches_cost = cost_statistic in (item.get("stat_cost"), item.get("stat_compensation"))
-        matches_source = source_statistic in (
-            item.get("stat_energy_from"),
-            item.get("stat_energy_to"),
+        is_export = (
+            cost_statistic == item.get("stat_compensation")
+            or source_statistic == item.get("stat_energy_to")
         )
-        if not (matches_cost or matches_source):
+        is_import = (
+            cost_statistic == item.get("stat_cost")
+            or source_statistic == item.get("stat_energy_from")
+        )
+        if not (is_export or is_import):
             continue
-        if (number_price := item.get("number_energy_price")) is not None:
+
+        number_key = "number_energy_price_export" if is_export else "number_energy_price"
+        entity_key = "entity_energy_price_export" if is_export else "entity_energy_price"
+
+        if (number_price := item.get(number_key)) is not None:
             return float(number_price)
-        if entity_id := item.get("entity_energy_price"):
+        if entity_id := item.get(entity_key):
             if (state := hass.states.get(entity_id)) is not None:
                 try:
                     return float(state.state)
