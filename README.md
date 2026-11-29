@@ -67,6 +67,12 @@ There is also the action `energy_cost_backfill.run` (with `dry_run: true/false` 
 - The first hour of the source statistic is counted as zero consumption.
 - Hours without a matching price period are calculated with 0 and reported as a warning in the preview.
 
+## Support
+
+If this integration saved you hours of manual statistics editing and you'd like to buy me a coffee:
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/kolsms)
+
 ## License
 
 [MIT](LICENSE)
