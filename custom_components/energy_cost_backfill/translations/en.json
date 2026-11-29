@@ -3,10 +3,10 @@
     "step": {
       "user": {
         "title": "Choose statistics",
-        "description": "Select the energy statistic (e.g. grid consumption meter) and the cost statistic that the energy dashboard created when you configured the price (usually `sensor.*_cost`, for feed-in `sensor.*_compensation`).",
+        "description": "Select the electricity, gas, or water statistic (source) and the cost statistic that the energy dashboard created when you configured the price (usually `sensor.*_cost`, for feed-in `sensor.*_compensation`).",
         "data": {
           "name": "Name",
-          "source_statistic": "Energy statistic (source)",
+          "source_statistic": "Electricity / gas / water statistic (source)",
           "cost_statistic": "Cost statistic (target)"
         }
       },

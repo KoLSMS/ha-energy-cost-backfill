@@ -295,7 +295,7 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="no_statistics")
 
         is_de = (self.hass.config.language or "").lower().startswith("de")
-        default_name = "Stromkosten nachtragen" if is_de else "Grid cost backfill"
+        default_name = "Energiekosten nachtragen" if is_de else "Energy cost backfill"
 
         schema = vol.Schema(
             {
