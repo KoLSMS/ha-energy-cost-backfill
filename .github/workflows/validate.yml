@@ -16,13 +16,13 @@ jobs:
       - uses: home-assistant/actions/hassfest@master
 
   hacs:
-    name: HACS validation
+    name: Marketplace / HACS validation
     runs-on: ubuntu-latest
     steps:
       - uses: hacs/action@main
         with:
           category: integration
-          # Topics/brands are only required for the default HACS store.
+          # Topics/brands are only required for the default Marketplace store.
           ignore: brands topics
 
   lint:

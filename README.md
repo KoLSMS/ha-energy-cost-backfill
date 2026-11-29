@@ -1,6 +1,6 @@
 # Energy Cost Backfill for Home Assistant
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
+[![Marketplace](https://img.shields.io/badge/Home%20Assistant-Marketplace-41BDF5.svg)](https://www.home-assistant.io/)
 [![Validate](https://github.com/KoLSMS/ha-energy-cost-backfill/actions/workflows/validate.yml/badge.svg)](https://github.com/KoLSMS/ha-energy-cost-backfill/actions/workflows/validate.yml)
 
 Fills in the costs (or feed-in compensation) in the **energy dashboard** for the time before a price per kWh was configured.
@@ -20,9 +20,9 @@ Running it more than once is safe: if the prices are unchanged, the adjustment o
 
 ## Installation
 
-### HACS (recommended)
+### Home Assistant Marketplace (recommended)
 
-1. HACS → ⋮ → *Custom repositories* → add `https://github.com/KoLSMS/ha-energy-cost-backfill` with type *Integration*.
+1. *Settings → Marketplace* → ⋮ → *Custom repositories* → add `https://github.com/KoLSMS/ha-energy-cost-backfill` with type *Integration*.
 2. Install **Energy Cost Backfill** and restart Home Assistant.
 
 ### Manual
