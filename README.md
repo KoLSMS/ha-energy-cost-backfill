@@ -22,7 +22,9 @@ Running it more than once is safe: if the prices are unchanged, the adjustment o
 
 ### Home Assistant Marketplace (recommended)
 
-1. *Settings → Marketplace* → ⋮ → *Custom repositories* → add `https://github.com/KoLSMS/ha-energy-cost-backfill` with type *Integration*.
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=KoLSMS&repository=ha-energy-cost-backfill&category=integration)
+
+1. Click the button above (or go to *Settings → Marketplace* → ⋮ → *Custom repositories* and add `https://github.com/KoLSMS/ha-energy-cost-backfill` with type *Integration*).
 2. Install **Energy Cost Backfill** and restart Home Assistant.
 
 ### Manual
@@ -30,6 +32,8 @@ Running it more than once is safe: if the prices are unchanged, the adjustment o
 Copy `custom_components/energy_cost_backfill` to `/config/custom_components/` and restart Home Assistant.
 
 ## Configuration
+
+[![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=energy_cost_backfill)
 
 *Settings → Devices & services → Add integration → Energy Cost Backfill*
 
