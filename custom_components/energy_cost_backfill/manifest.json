@@ -1,6 +1,6 @@
 {
   "domain": "energy_cost_backfill",
-  "name": "Energy Cost Backfill",
+  "name": "Energy Cost Backfill & Fix",
   "after_dependencies": ["energy"],
   "categories": ["energy"],
   "codeowners": ["@KoLSMS"],
@@ -11,5 +11,5 @@
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/KoLSMS/ha-energy-cost-backfill/issues",
   "requirements": [],
-  "version": "1.0.5"
+  "version": "1.0.6"
 }

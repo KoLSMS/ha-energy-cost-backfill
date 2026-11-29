@@ -31,7 +31,7 @@ def device_info(entry: BackfillConfigEntry) -> DeviceInfo:
         identifiers={(DOMAIN, entry.entry_id)},
         name=entry.title,
         entry_type=DeviceEntryType.SERVICE,
-        manufacturer="Energy Cost Backfill",
+        manufacturer="Energy Cost Backfill & Fix",
     )
 
 

@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="custom_components/energy_cost_backfill/brand/icon.png" alt="Energy Cost Backfill" width="128" />
+  <img src="custom_components/energy_cost_backfill/brand/icon.png" alt="Energy Cost Backfill &amp; Fix" width="128" />
 </p>
 
-<h1 align="center">Energy Cost Backfill for Home Assistant</h1>
+<h1 align="center">Energy Cost Backfill &amp; Fix for Home Assistant</h1>
 
 <p align="center">
   <a href="https://www.home-assistant.io/"><img src="https://img.shields.io/badge/Home%20Assistant-Marketplace-41BDF5.svg" alt="Marketplace" /></a>
@@ -10,21 +10,37 @@
 </p>
 
 <p align="center">
-  Fills in the costs (or feed-in compensation) in the <strong>energy dashboard</strong> for the time before a price per kWh was configured.
+  Backfill missing historic costs or fix incorrect prices in the Home Assistant <strong>energy dashboard</strong> — without manual database edits.
 </p>
 
 ## Why?
 
-When you set a price in the energy dashboard, Home Assistant creates a cost statistic (e.g. `sensor.grid_consumption_cost`). For the time before that, there are no cost values. If you forgot to set the price for years, the dashboard shows no costs for all that time. Until now, the only fix was to correct the statistics by hand.
+This integration solves two common problems in the Home Assistant Energy Dashboard:
+
+1. **You forgot to configure a price:** When you finally enter a price per kWh (or m³), Home Assistant creates a cost statistic (e.g. `sensor.grid_consumption_cost`), but all months or years before that show no costs.
+2. **You entered a wrong price or missed a tariff change:** If you accidentally entered the wrong kWh price or forgot to update the Energy Dashboard when your utility contract changed, you can cleanly recalculate and overwrite any past period.
+
+## Features
+
+- **Multiple price periods:** Define as many fixed-price date ranges as you need (e.g. old contract in 2025, new contract in 2026).
+- **Smart defaults:** Automatically reads the price currently configured in your Energy Dashboard, detects the first available energy data, and pre-fills any uncovered date gaps before the cutoff.
+- **Safe dry-run preview:** Always test with **Calculate preview** first — nothing is written to the database.
+- **Write protection:** **Write costs** refuses to write if any hour before the cutoff is not covered by a price period, preventing accidental overwriting with `0`.
+- **Seamless continuity:** All existing cost rows from the cutoff onwards are shifted by the difference so the Energy Dashboard shows no jump or negative spike.
+- **English & German UI:** Automatically uses German when Home Assistant is set to German, and English for all other languages.
+
+> [!IMPORTANT]
+> **Not for dynamic electricity tariffs**
+> This integration is designed exclusively for **fixed prices per date range** (one price per kWh/m³ for each configured period). It is **not** suitable for dynamic or spot-market tariffs (such as Tibber, aWATTar, Nord Pool, or Octopus Agile) where prices change every hour or 15 minutes.
 
 ## How it works
 
 1. It reads the hourly long-term statistics of your energy meter up to a **cutoff** (normalised to kWh or m³).
-2. It multiplies each hour by the price that was valid on that day. You can define multiple **price periods**, e.g. when your tariff changed.
-3. It writes the running total as hourly rows into the cost statistic.
-4. All existing rows from the cutoff onwards are shifted by the calculated total. This way the dashboard shows no jump and no negative value.
+2. It multiplies each hour by the price that was valid on that day.
+3. It writes the running total as hourly rows into the cost statistic (`…_cost` or `…_compensation`).
+4. All existing rows from the cutoff onwards are shifted by the difference between the new total and the previous total before the cutoff.
 
-Running it more than once is safe: if the prices are unchanged, the adjustment on the second run is 0. Values entered **manually** before the cutoff are overwritten or neutralised.
+Running it more than once is safe: if the prices are unchanged, the adjustment on the second run is `0`.
 
 ## Installation
 
@@ -33,7 +49,7 @@ Running it more than once is safe: if the prices are unchanged, the adjustment o
 [![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=KoLSMS&repository=ha-energy-cost-backfill&category=integration)
 
 1. Click the button above (or go to *Settings → Marketplace* → ⋮ → *Custom repositories* and add `https://github.com/KoLSMS/ha-energy-cost-backfill` with type *Integration*).
-2. Install **Energy Cost Backfill** and restart Home Assistant.
+2. Install **Energy Cost Backfill & Fix** and restart Home Assistant.
 
 ### Manual
 
@@ -43,14 +59,14 @@ Copy `custom_components/energy_cost_backfill` to `/config/custom_components/` an
 
 [![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=energy_cost_backfill)
 
-*Settings → Devices & services → Add integration → Energy Cost Backfill*
+*Settings → Devices & services → Add integration → Energy Cost Backfill & Fix*
 
 1. **Source:** your energy statistic (grid consumption, return to grid, gas, …).
 2. **Target:** the cost statistic created by the energy dashboard (`…_cost` or `…_compensation`).
-3. **Cutoff:** the point in time from which Home Assistant records the costs correctly by itself, usually when you entered the price.
+3. **Cutoff:** the point in time from which Home Assistant records the costs correctly by itself (everything *before* this point is recalculated).
 4. **Price periods:** price per kWh/m³ with "valid from" and an optional "valid until".
 
-Create one entry per energy source (e.g. consumption *and* return to grid). You can change prices and the cutoff later via **Configure**.
+Create one entry per energy source (e.g. consumption *and* return to grid). You can adjust price periods and the cutoff anytime via **Configure**.
 
 > [!NOTE]
 > **Just configured the price in the energy dashboard?**
@@ -61,7 +77,7 @@ Create one entry per energy source (e.g. consumption *and* return to grid). You 
 | Entity | Purpose |
 |---|---|
 | `button.…_calculate_preview` | Only calculates and shows the result as a notification. Nothing is written. |
-| `button.…_write_costs` | Writes the values to the database. |
+| `button.…_write_costs` | Writes the values to the database (blocked if any hours before cutoff lack a price). |
 | `sensor.…_calculated_historic_costs` | Result of the last run, with details as attributes. |
 
 There is also the action `energy_cost_backfill.run` (with `dry_run: true/false` and response data).
@@ -71,9 +87,9 @@ There is also the action `energy_cost_backfill.run` (with `dry_run: true/false` 
 
 ## Limitations
 
-- Only fixed prices per period, no dynamic tariffs. The base fee is not included, just like in the energy dashboard itself.
-- The first hour of the source statistic is counted as zero consumption.
-- Hours without a matching price period are calculated with 0 and reported as a warning in the preview.
+- **No dynamic / hourly spot tariffs:** only fixed prices per date period are supported.
+- **No base fees:** fixed monthly base fees are not included, matching the Energy Dashboard itself.
+- **First hour:** the very first hour of the source statistic is counted as zero consumption.
 
 ## Support
 
