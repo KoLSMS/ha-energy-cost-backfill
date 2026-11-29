@@ -26,6 +26,7 @@ from .const import (
     CONF_PERIODS,
     CONF_REMOVE,
     CONF_SOURCE_STATISTIC,
+    CONF_START,
     DOMAIN,
 )
 
@@ -132,6 +133,7 @@ async def _async_period_context(
     hass: HomeAssistant,
     source_statistic: str,
     cost_statistic: str,
+    start_iso: str | None,
     cutoff_iso: str | None,
     periods: list[dict[str, Any]],
     user_input: dict[str, Any] | None,
@@ -139,6 +141,13 @@ async def _async_period_context(
     """Return (suggested values, description placeholders) for period forms."""
     first_hour = await async_find_first_hour(hass, source_statistic)
     first_date = dt_util.as_local(first_hour).date() if first_hour else None
+    start_dt: datetime | None = dt_util.parse_datetime(start_iso) if start_iso else None
+    if start_dt is not None:
+        start_date = dt_util.as_local(start_dt).date()
+        effective_first = max(first_date, start_date) if first_date else start_date
+    else:
+        effective_first = first_date
+
     cutoff_dt: datetime | None = dt_util.parse_datetime(cutoff_iso) if cutoff_iso else None
     last_date = (
         dt_util.as_local(cutoff_dt - timedelta(seconds=1)).date()
@@ -147,22 +156,22 @@ async def _async_period_context(
     )
 
     gaps: list[tuple[date, date]] = []
-    if first_date is not None and last_date is not None:
+    if effective_first is not None and last_date is not None:
         parsed_periods = [PricePeriod.from_dict(p) for p in periods]
-        gaps = _uncovered_ranges(first_date, last_date, parsed_periods)
+        gaps = _uncovered_ranges(effective_first, last_date, parsed_periods)
 
     is_de = (hass.config.language or "").lower().startswith("de")
     if gaps:
         missing_text = ", ".join(
             f"{s.strftime('%d.%m.%Y')} – {e.strftime('%d.%m.%Y')}" for s, e in gaps
         )
-    elif first_date is not None and last_date is not None:
+    elif effective_first is not None and last_date is not None:
         missing_text = "Keine (alles abgedeckt)" if is_de else "None (all covered)"
     else:
         missing_text = "-"
 
     placeholders = {
-        "first_date": first_date.strftime("%d.%m.%Y") if first_date else "-",
+        "first_date": effective_first.strftime("%d.%m.%Y") if effective_first else "-",
         "missing": missing_text,
     }
 
@@ -176,8 +185,8 @@ async def _async_period_context(
         suggested[CONF_PERIOD_START] = gap_start.isoformat()
         if last_date is not None and gap_end < last_date:
             suggested[CONF_PERIOD_END] = gap_end.isoformat()
-    elif first_date is not None and not periods:
-        suggested[CONF_PERIOD_START] = first_date.isoformat()
+    elif effective_first is not None and not periods:
+        suggested[CONF_PERIOD_START] = effective_first.isoformat()
 
     return suggested, placeholders
 
@@ -310,22 +319,37 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_cutoff(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Choose the date from which real cost statistics exist."""
+        """Choose the period (optional start, required cutoff) to recalculate."""
         errors: dict[str, str] = {}
         if user_input is not None:
+            raw_start = user_input.get(CONF_START)
+            start: str | None = None
+            if raw_start:
+                start = _parse_cutoff(raw_start)
+                if start is None:
+                    errors[CONF_START] = "invalid_date"
             if (cutoff := _parse_cutoff(user_input[CONF_CUTOFF])) is None:
                 errors[CONF_CUTOFF] = "invalid_date"
-            else:
+            if not errors and start is not None and start >= cutoff:
+                errors["base"] = "start_after_cutoff"
+            if not errors:
+                self._data[CONF_START] = start
                 self._data[CONF_CUTOFF] = cutoff
                 return await self.async_step_period()
 
         first = await async_find_first_hour(self.hass, self._data[CONF_COST_STATISTIC])
         default = _cutoff_default(first.isoformat()) if first else None
-        schema = vol.Schema({vol.Required(CONF_CUTOFF): selector.DateTimeSelector()})
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_START): selector.DateTimeSelector(),
+                vol.Required(CONF_CUTOFF): selector.DateTimeSelector(),
+            }
+        )
         return self.async_show_form(
             step_id="cutoff",
             data_schema=self.add_suggested_values_to_schema(
-                schema, {CONF_CUTOFF: default} if default else {}
+                schema,
+                user_input if user_input is not None else ({CONF_CUTOFF: default} if default else {}),
             ),
             errors=errors,
             description_placeholders={"detected": default or "-"},
@@ -345,6 +369,7 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
                         title=self._data.pop(CONF_NAME),
                         data=self._data,
                         options={
+                            CONF_START: self._data.get(CONF_START),
                             CONF_CUTOFF: self._data[CONF_CUTOFF],
                             CONF_PERIODS: _sorted_periods(self._periods),
                         },
@@ -355,6 +380,7 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
             self.hass,
             self._data[CONF_SOURCE_STATISTIC],
             self._data[CONF_COST_STATISTIC],
+            self._data.get(CONF_START),
             self._data.get(CONF_CUTOFF),
             self._periods,
             user_input,
@@ -379,11 +405,15 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
 
     def __init__(self) -> None:
         self._periods: list[dict[str, Any]] | None = None
+        self._start: str | None = None
         self._cutoff: str | None = None
 
     def _ensure_loaded(self) -> None:
         if self._periods is None:
             self._periods = list(self.config_entry.options.get(CONF_PERIODS, []))
+            self._start = self.config_entry.options.get(
+                CONF_START, self.config_entry.data.get(CONF_START)
+            )
             self._cutoff = self.config_entry.options.get(
                 CONF_CUTOFF, self.config_entry.data.get(CONF_CUTOFF)
             )
@@ -393,6 +423,7 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
         return {
             "periods": "\n".join(f"- {_period_label(p)}" for p in _sorted_periods(self._periods))
             or "-",
+            "start": _cutoff_default(self._start) or "-",
             "cutoff": _cutoff_default(self._cutoff) or "-",
         }
 
@@ -424,6 +455,7 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
             self.hass,
             self.config_entry.data[CONF_SOURCE_STATISTIC],
             self.config_entry.data[CONF_COST_STATISTIC],
+            self._start,
             self._cutoff,
             self._periods,
             user_input,
@@ -472,22 +504,38 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
         if user_input is not None:
             if user_input.get(CONF_BACK):
                 return await self.async_step_init()
+            raw_start = user_input.get(CONF_START)
+            start: str | None = None
+            if raw_start:
+                start = _parse_cutoff(raw_start)
+                if start is None:
+                    errors[CONF_START] = "invalid_date"
             raw_cutoff = user_input.get(CONF_CUTOFF)
+            cutoff: str | None = None
             if not raw_cutoff or (cutoff := _parse_cutoff(raw_cutoff)) is None:
                 errors[CONF_CUTOFF] = "invalid_date"
-            else:
+            if not errors and start is not None and cutoff is not None and start >= cutoff:
+                errors["base"] = "start_after_cutoff"
+            if not errors:
+                self._start = start
                 self._cutoff = cutoff
                 return await self.async_step_init()
         schema = vol.Schema(
             {
+                vol.Optional(CONF_START): selector.DateTimeSelector(),
                 vol.Optional(CONF_CUTOFF): selector.DateTimeSelector(),
                 vol.Optional(CONF_BACK, default=False): selector.BooleanSelector(),
             }
         )
+        suggested: dict[str, Any] = {}
+        if start_val := _cutoff_default(self._start):
+            suggested[CONF_START] = start_val
+        if cutoff_val := _cutoff_default(self._cutoff):
+            suggested[CONF_CUTOFF] = cutoff_val
         return self.async_show_form(
             step_id="cutoff",
             data_schema=self.add_suggested_values_to_schema(
-                schema, {CONF_CUTOFF: _cutoff_default(self._cutoff)}
+                schema, user_input if user_input is not None else suggested
             ),
             errors=errors,
         )
@@ -495,5 +543,9 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
     async def async_step_save(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         self._ensure_loaded()
         return self.async_create_entry(
-            data={CONF_CUTOFF: self._cutoff, CONF_PERIODS: _sorted_periods(self._periods or [])}
+            data={
+                CONF_START: self._start,
+                CONF_CUTOFF: self._cutoff,
+                CONF_PERIODS: _sorted_periods(self._periods or []),
+            }
         )

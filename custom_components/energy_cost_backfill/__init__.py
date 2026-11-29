@@ -31,6 +31,7 @@ from .const import (
     CONF_CUTOFF,
     CONF_PERIODS,
     CONF_SOURCE_STATISTIC,
+    CONF_START,
     DOMAIN,
     SERVICE_RUN,
     signal_result_updated,
@@ -68,6 +69,11 @@ class BackfillManager:
         return self.entry.data[CONF_COST_STATISTIC]
 
     @property
+    def start(self) -> datetime | None:
+        value = self.entry.options.get(CONF_START, self.entry.data.get(CONF_START))
+        return dt_util.parse_datetime(value) if value else None
+
+    @property
     def cutoff(self) -> datetime:
         value = self.entry.options.get(CONF_CUTOFF, self.entry.data.get(CONF_CUTOFF))
         parsed = dt_util.parse_datetime(value) if value else None
@@ -94,6 +100,7 @@ class BackfillManager:
                 source_statistic=self.source_statistic,
                 cost_statistic=self.cost_statistic,
                 cutoff=self.cutoff,
+                start=self.start,
                 periods=self.periods,
                 dry_run=dry_run,
             )

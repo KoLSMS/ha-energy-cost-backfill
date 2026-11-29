@@ -6,6 +6,7 @@ DOMAIN = "energy_cost_backfill"
 
 CONF_SOURCE_STATISTIC = "source_statistic"
 CONF_COST_STATISTIC = "cost_statistic"
+CONF_START = "start"
 CONF_CUTOFF = "cutoff"
 CONF_PERIODS = "periods"
 

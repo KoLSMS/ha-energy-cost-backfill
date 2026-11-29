@@ -63,7 +63,7 @@ Copy `custom_components/energy_cost_backfill` to `/config/custom_components/` an
 
 1. **Source:** your energy statistic (grid consumption, return to grid, gas, …).
 2. **Target:** the cost statistic created by the energy dashboard (`…_cost` or `…_compensation`).
-3. **Cutoff:** the point in time from which Home Assistant records the costs correctly by itself (everything *before* this point is recalculated).
+3. **Start & Cutoff:** choose the time range to recalculate. Leave **Start** empty to start from the very beginning of your energy data, or set a start date/time to keep everything before it untouched. Everything from **Cutoff** onwards is kept and only shifted by the difference.
 4. **Price periods:** price per kWh/m³ with "valid from" and an optional "valid until".
 
 Create one entry per energy source (e.g. consumption *and* return to grid). You can adjust price periods and the cutoff anytime via **Configure**.

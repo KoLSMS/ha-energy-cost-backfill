@@ -11,10 +11,11 @@
         }
       },
       "cutoff": {
-        "title": "Stichtag",
-        "description": "Ab wann erfasst Home Assistant die Kosten korrekt? Alles **vor** diesem Zeitpunkt wird neu berechnet und überschrieben. In der Regel ist das der Moment, in dem du den Preis im Energie-Dashboard eingetragen hast.\n\nErster gefundener Wert der Kostenstatistik: **{detected}**\n\n⚠️ Hast du bereits manuell Werte nachgetragen, ist das erkannte Datum dein frühester manueller Eintrag – bitte korrigieren.",
+        "title": "Zeitraum festlegen",
+        "description": "Wähle den Zeitraum, der neu berechnet werden soll. Lass **Start** leer, um ganz am Anfang deiner Energiedaten zu beginnen, oder setze ein Startdatum, damit alles davor unverändert bleibt.\n\nErster gefundener Wert der Kostenstatistik: **{detected}**\n\n⚠️ Hast du bereits manuell Werte nachgetragen, ist das erkannte Datum dein frühester manueller Eintrag – bitte den Stichtag korrigieren.",
         "data": {
-          "cutoff": "Stichtag (exklusiv)"
+          "start": "Start (inklusive, optional)",
+          "cutoff": "Ende / Stichtag (exklusiv)"
         }
       },
       "period": {
@@ -35,7 +36,8 @@
       "same_statistic": "Quelle und Ziel müssen unterschiedlich sein.",
       "invalid_date": "Ungültiges Datum.",
       "end_before_start": "Das Enddatum liegt vor dem Startdatum.",
-      "overlap": "Der Zeitraum überschneidet sich mit einem vorhandenen Zeitraum."
+      "overlap": "Der Zeitraum überschneidet sich mit einem vorhandenen Zeitraum.",
+      "start_after_cutoff": "Der Start muss vor dem Stichtag liegen."
     },
     "abort": {
       "already_configured": "Diese Kostenstatistik ist bereits eingerichtet.",
@@ -46,11 +48,11 @@
     "step": {
       "init": {
         "title": "Einstellungen",
-        "description": "Stichtag: **{cutoff}**\n\nPreiszeiträume:\n{periods}",
+        "description": "Start: **{start}**\nStichtag: **{cutoff}**\n\nPreiszeiträume:\n{periods}",
         "menu_options": {
           "add_period": "Preiszeitraum hinzufügen",
           "remove_period": "Preiszeiträume entfernen",
-          "cutoff": "Stichtag ändern",
+          "cutoff": "Start / Stichtag ändern",
           "save": "Speichern"
         }
       },
@@ -72,10 +74,11 @@
         }
       },
       "cutoff": {
-        "title": "Stichtag ändern",
-        "description": "Ab wann erfasst Home Assistant die Kosten korrekt? Alles **vor** diesem Zeitpunkt wird neu berechnet und überschrieben, wenn du auf **Kosten nachtragen** drückst. Alles **ab** diesem Zeitpunkt bleibt erhalten und wird nur um die nachgetragene Gesamtsumme verschoben.",
+        "title": "Start / Stichtag ändern",
+        "description": "Wähle den Zeitraum, der beim Klick auf **Kosten nachtragen** neu berechnet werden soll. Lass **Start** leer, um ganz am Anfang deiner Energiedaten zu beginnen, oder setze ein Startdatum, damit alles davor unverändert bleibt. Alles ab dem **Stichtag** bleibt erhalten und wird nur um die Differenz verschoben.",
         "data": {
-          "cutoff": "Stichtag (exklusiv)",
+          "start": "Start (inklusive, optional)",
+          "cutoff": "Ende / Stichtag (exklusiv)",
           "back": "Zurück zum Menü (ohne Änderung)"
         }
       }
@@ -84,6 +87,7 @@
       "invalid_date": "Ungültiges Datum.",
       "end_before_start": "Das Enddatum liegt vor dem Startdatum.",
       "overlap": "Der Zeitraum überschneidet sich mit einem vorhandenen Zeitraum.",
+      "start_after_cutoff": "Der Start muss vor dem Stichtag liegen.",
       "missing_fields": "Bitte Startdatum und Preis ausfüllen (oder „Zurück zum Menü“ aktivieren)."
     }
   },

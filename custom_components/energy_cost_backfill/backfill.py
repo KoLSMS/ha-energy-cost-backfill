@@ -100,6 +100,7 @@ class BackfillResult:
     cost_statistic: str
     cutoff: datetime
     executed_at: datetime
+    start: datetime | None = None
     unit: str | None = None
     first_hour: datetime | None = None
     last_hour: datetime | None = None
@@ -119,6 +120,7 @@ class BackfillResult:
             "dry_run": self.dry_run,
             "source_statistic": self.source_statistic,
             "cost_statistic": self.cost_statistic,
+            "start": self.start.isoformat() if self.start else None,
             "cutoff": self.cutoff.isoformat(),
             "executed_at": self.executed_at.isoformat(),
             "unit": self.unit,
@@ -214,13 +216,19 @@ async def async_backfill(
     cutoff: datetime,
     periods: list[PricePeriod],
     dry_run: bool,
+    start: datetime | None = None,
 ) -> BackfillResult:
     """Calculate and (unless dry_run) write the historic cost statistics."""
     cutoff = floor_to_hour(cutoff)
+    start_bound = floor_to_hour(start) if start is not None else None
+    if start_bound is not None and start_bound >= cutoff:
+        raise BackfillError("Start date must be before the cutoff")
+
     result = BackfillResult(
         dry_run=dry_run,
         source_statistic=source_statistic,
         cost_statistic=cost_statistic,
+        start=start_bound,
         cutoff=cutoff,
         executed_at=dt_util.utcnow(),
     )
@@ -229,27 +237,41 @@ async def async_backfill(
     cost_meta = await _async_get_metadata(hass, cost_statistic)
     result.unit = cost_meta.get("unit_of_measurement")
 
-    # --- 1. Energy per hour before the cutoff --------------------------------
+    query_start = start_bound if start_bound is not None else EPOCH
+
+    # --- 1. Baseline sums before start_bound (if recalculating a window) ----
+    previous_sum: float | None = None
+    initial_cost_sum = 0.0
+    if start_bound is not None:
+        pre_source = await _async_sums(
+            hass, source_statistic, EPOCH, start_bound, units=SOURCE_UNITS
+        )
+        if pre_source:
+            previous_sum = pre_source[-1][1]
+        pre_cost = await _async_sums(hass, cost_statistic, EPOCH, start_bound)
+        if pre_cost:
+            initial_cost_sum = pre_cost[-1][1]
+
+    # --- 2. Energy per hour in [query_start, cutoff) -------------------------
     source_rows = await _async_sums(
-        hass, source_statistic, EPOCH, cutoff, units=SOURCE_UNITS
+        hass, source_statistic, query_start, cutoff, units=SOURCE_UNITS
     )
     if not source_rows:
         raise BackfillError(
-            f"'{source_statistic}' has no statistics before {cutoff.isoformat()}"
+            f"'{source_statistic}' has no statistics in the selected period"
         )
 
-    cumulative = 0.0
-    previous_sum: float | None = None
+    cumulative = initial_cost_sum
     # start -> cumulative cost after this hour
     new_sums: dict[datetime, float] = {}
-    for start, value in source_rows:
-        if start >= cutoff:
+    for row_start, value in source_rows:
+        if row_start >= cutoff:
             break
-        # The very first row has no predecessor -> treat it as zero consumption.
+        # The very first row in the database has no predecessor -> zero consumption.
         delta = 0.0 if previous_sum is None else value - previous_sum
         previous_sum = value
 
-        price = _price_for(dt_util.as_local(start).date(), periods)
+        price = _price_for(dt_util.as_local(row_start).date(), periods)
         if price is None:
             result.hours_without_price += 1
             result.energy_without_price += delta
@@ -258,28 +280,30 @@ async def async_backfill(
 
         result.hours += 1
         result.energy += delta
-        new_sums[start] = round(cumulative, ROUND_DIGITS)
+        new_sums[row_start] = round(cumulative, ROUND_DIGITS)
 
     result.first_hour = source_rows[0][0]
     result.last_hour = max(new_sums) if new_sums else None
-    result.cost = cumulative
+    result.cost = cumulative - initial_cost_sum
 
-    # --- 2. Existing cost rows ----------------------------------------------
-    existing_before = await _async_sums(hass, cost_statistic, EPOCH, cutoff)
-    result.previous_sum_before_cutoff = existing_before[-1][1] if existing_before else 0.0
+    # --- 3. Existing cost rows in [query_start, cutoff) ----------------------
+    existing_in_window = await _async_sums(hass, cost_statistic, query_start, cutoff)
+    result.previous_sum_before_cutoff = (
+        existing_in_window[-1][1] if existing_in_window else initial_cost_sum
+    )
 
     # Rows that exist (e.g. from a former manual import) at hours where the
     # source has no data would cause spikes -> give them the running total.
     sorted_new = sorted(new_sums.items())
-    for start, _ in existing_before:
-        if start in new_sums:
+    for row_start, _ in existing_in_window:
+        if row_start in new_sums:
             continue
-        carried = 0.0
+        carried = initial_cost_sum
         for new_start, new_value in sorted_new:
-            if new_start > start:
+            if new_start > row_start:
                 break
             carried = new_value
-        new_sums[start] = carried
+        new_sums[row_start] = carried
         result.neutralised_rows += 1
 
     after = await _async_sums(
