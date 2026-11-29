@@ -60,27 +60,31 @@
         "data": {
           "start": "Gültig ab",
           "end": "Gültig bis (einschließlich)",
-          "price": "Preis pro Einheit"
+          "price": "Preis pro Einheit",
+          "back": "Zurück zum Menü (ohne Änderung)"
         }
       },
       "remove_period": {
         "title": "Preiszeiträume entfernen",
         "data": {
-          "remove": "Zu entfernende Zeiträume"
+          "remove": "Zu entfernende Zeiträume",
+          "back": "Zurück zum Menü (ohne Änderung)"
         }
       },
       "cutoff": {
         "title": "Stichtag ändern",
         "description": "Ab wann erfasst Home Assistant die Kosten korrekt? Alles **vor** diesem Zeitpunkt wird neu berechnet und überschrieben, wenn du auf **Kosten nachtragen** drückst. Alles **ab** diesem Zeitpunkt bleibt erhalten und wird nur um die nachgetragene Gesamtsumme verschoben.",
         "data": {
-          "cutoff": "Stichtag (exklusiv)"
+          "cutoff": "Stichtag (exklusiv)",
+          "back": "Zurück zum Menü (ohne Änderung)"
         }
       }
     },
     "error": {
       "invalid_date": "Ungültiges Datum.",
       "end_before_start": "Das Enddatum liegt vor dem Startdatum.",
-      "overlap": "Der Zeitraum überschneidet sich mit einem vorhandenen Zeitraum."
+      "overlap": "Der Zeitraum überschneidet sich mit einem vorhandenen Zeitraum.",
+      "missing_fields": "Bitte Startdatum und Preis ausfüllen (oder „Zurück zum Menü“ aktivieren)."
     }
   },
   "entity": {

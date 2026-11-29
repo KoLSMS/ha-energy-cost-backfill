@@ -17,6 +17,7 @@ from homeassistant.util import dt as dt_util
 from .backfill import PricePeriod, async_find_first_hour, floor_to_hour
 from .const import (
     CONF_ADD_ANOTHER,
+    CONF_BACK,
     CONF_COST_STATISTIC,
     CONF_CUTOFF,
     CONF_PERIOD_END,
@@ -131,11 +132,14 @@ def _cutoff_default(value: str | None) -> str | None:
     return dt_util.as_local(parsed).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _period_schema(*, include_add_another: bool = False) -> vol.Schema:
+def _period_schema(
+    *, include_add_another: bool = False, include_back: bool = False
+) -> vol.Schema:
+    req = vol.Optional if include_back else vol.Required
     fields: dict[Any, Any] = {
-        vol.Required(CONF_PERIOD_START): selector.DateSelector(),
+        req(CONF_PERIOD_START): selector.DateSelector(),
         vol.Optional(CONF_PERIOD_END): selector.DateSelector(),
-        vol.Required(CONF_PERIOD_PRICE): selector.NumberSelector(
+        req(CONF_PERIOD_PRICE): selector.NumberSelector(
             selector.NumberSelectorConfig(
                 min=-10, max=10, step="any", mode=selector.NumberSelectorMode.BOX
             )
@@ -143,6 +147,8 @@ def _period_schema(*, include_add_another: bool = False) -> vol.Schema:
     }
     if include_add_another:
         fields[vol.Optional(CONF_ADD_ANOTHER, default=False)] = selector.BooleanSelector()
+    if include_back:
+        fields[vol.Optional(CONF_BACK, default=False)] = selector.BooleanSelector()
     return vol.Schema(fields)
 
 
@@ -150,6 +156,8 @@ def _validate_period(
     user_input: dict[str, Any], existing: list[dict[str, Any]]
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Return (stored period, error key)."""
+    if not user_input.get(CONF_PERIOD_START) or user_input.get(CONF_PERIOD_PRICE) is None:
+        return None, "missing_fields"
     period_dict = {
         CONF_PERIOD_START: user_input[CONF_PERIOD_START],
         CONF_PERIOD_END: user_input.get(CONF_PERIOD_END) or None,
@@ -335,6 +343,8 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
         assert self._periods is not None
         errors: dict[str, str] = {}
         if user_input is not None:
+            if user_input.get(CONF_BACK):
+                return await self.async_step_init()
             period, error = _validate_period(user_input, self._periods)
             if error:
                 errors["base"] = error
@@ -349,7 +359,9 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
         )
         return self.async_show_form(
             step_id="add_period",
-            data_schema=self.add_suggested_values_to_schema(_period_schema(), suggested),
+            data_schema=self.add_suggested_values_to_schema(
+                _period_schema(include_back=True), suggested
+            ),
             errors=errors,
             description_placeholders=self._summary(),
         )
@@ -360,6 +372,8 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
         self._ensure_loaded()
         assert self._periods is not None
         if user_input is not None:
+            if user_input.get(CONF_BACK):
+                return await self.async_step_init()
             remove = set(user_input.get(CONF_REMOVE, []))
             self._periods = [
                 p for i, p in enumerate(_sorted_periods(self._periods)) if str(i) not in remove
@@ -375,7 +389,8 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
                 {
                     vol.Optional(CONF_REMOVE, default=[]): selector.SelectSelector(
                         selector.SelectSelectorConfig(options=options, multiple=True)
-                    )
+                    ),
+                    vol.Optional(CONF_BACK, default=False): selector.BooleanSelector(),
                 }
             ),
         )
@@ -384,12 +399,20 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
         self._ensure_loaded()
         errors: dict[str, str] = {}
         if user_input is not None:
-            if (cutoff := _parse_cutoff(user_input[CONF_CUTOFF])) is None:
+            if user_input.get(CONF_BACK):
+                return await self.async_step_init()
+            raw_cutoff = user_input.get(CONF_CUTOFF)
+            if not raw_cutoff or (cutoff := _parse_cutoff(raw_cutoff)) is None:
                 errors[CONF_CUTOFF] = "invalid_date"
             else:
                 self._cutoff = cutoff
                 return await self.async_step_init()
-        schema = vol.Schema({vol.Required(CONF_CUTOFF): selector.DateTimeSelector()})
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_CUTOFF): selector.DateTimeSelector(),
+                vol.Optional(CONF_BACK, default=False): selector.BooleanSelector(),
+            }
+        )
         return self.async_show_form(
             step_id="cutoff",
             data_schema=self.add_suggested_values_to_schema(

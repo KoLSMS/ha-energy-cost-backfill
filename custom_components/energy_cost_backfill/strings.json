@@ -60,27 +60,31 @@
         "data": {
           "start": "Valid from",
           "end": "Valid until (inclusive)",
-          "price": "Price per unit"
+          "price": "Price per unit",
+          "back": "Back to menu (discard changes)"
         }
       },
       "remove_period": {
         "title": "Remove price periods",
         "data": {
-          "remove": "Periods to remove"
+          "remove": "Periods to remove",
+          "back": "Back to menu (discard changes)"
         }
       },
       "cutoff": {
         "title": "Change cutoff",
         "description": "From when on are the costs recorded correctly by Home Assistant? Everything **before** this point will be recalculated and overwritten when you press **Write costs**. Everything **from** this point onwards is kept and only shifted by the backfilled total.",
         "data": {
-          "cutoff": "Cutoff (exclusive)"
+          "cutoff": "Cutoff (exclusive)",
+          "back": "Back to menu (discard changes)"
         }
       }
     },
     "error": {
       "invalid_date": "Invalid date.",
       "end_before_start": "End date is before the start date.",
-      "overlap": "The period overlaps an existing period."
+      "overlap": "The period overlaps an existing period.",
+      "missing_fields": "Please fill in start date and price (or enable Back to menu)."
     }
   },
   "entity": {
