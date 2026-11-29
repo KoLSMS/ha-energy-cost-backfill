@@ -69,18 +69,19 @@ def _cutoff_default(value: str | None) -> str | None:
     return dt_util.as_local(parsed).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _period_schema() -> vol.Schema:
-    return vol.Schema(
-        {
-            vol.Required(CONF_PERIOD_START): selector.DateSelector(),
-            vol.Optional(CONF_PERIOD_END): selector.DateSelector(),
-            vol.Required(CONF_PERIOD_PRICE): selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=-10, max=10, step=0.00001, mode=selector.NumberSelectorMode.BOX
-                )
-            ),
-        }
-    )
+def _period_schema(*, include_add_another: bool = False) -> vol.Schema:
+    fields: dict[Any, Any] = {
+        vol.Required(CONF_PERIOD_START): selector.DateSelector(),
+        vol.Optional(CONF_PERIOD_END): selector.DateSelector(),
+        vol.Required(CONF_PERIOD_PRICE): selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=-10, max=10, step="any", mode=selector.NumberSelectorMode.BOX
+            )
+        ),
+    }
+    if include_add_another:
+        fields[vol.Optional(CONF_ADD_ANOTHER, default=False)] = selector.BooleanSelector()
+    return vol.Schema(fields)
 
 
 def _validate_period(
@@ -211,12 +212,12 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
                 user_input = None
 
-        schema = _period_schema().extend(
-            {vol.Optional(CONF_ADD_ANOTHER, default=False): selector.BooleanSelector()}
-        )
+        schema = _period_schema(include_add_another=True)
+        if user_input:
+            schema = self.add_suggested_values_to_schema(schema, user_input)
         return self.async_show_form(
             step_id="period",
-            data_schema=self.add_suggested_values_to_schema(schema, user_input or {}),
+            data_schema=schema,
             errors=errors,
             description_placeholders={
                 "periods": "\n".join(f"- {_period_label(p)}" for p in _sorted_periods(self._periods))
