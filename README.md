@@ -44,6 +44,10 @@ Copy `custom_components/energy_cost_backfill` to `/config/custom_components/` an
 
 Create one entry per energy source (e.g. consumption *and* return to grid). You can change prices and the cutoff later via **Configure**.
 
+> [!NOTE]
+> **Just configured the price in the energy dashboard?**
+> Home Assistant only creates the first long-term statistics entry for `…_cost` / `…_compensation` at the next statistics run (at the latest on the next full hour). Wait until that first entry exists before setting up this integration – then the target statistic will appear in the dropdown and the cutoff is detected automatically.
+
 ## Usage
 
 | Entity | Purpose |
