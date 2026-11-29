@@ -22,8 +22,6 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
-          # Topics/brands are only required for the default Marketplace store.
-          ignore: brands topics
 
   lint:
     name: Python syntax & lint
