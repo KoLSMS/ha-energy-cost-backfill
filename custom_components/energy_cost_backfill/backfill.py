@@ -293,6 +293,12 @@ async def async_backfill(
     if dry_run:
         return result
 
+    if result.hours_without_price > 0:
+        raise BackfillError(
+            f"{result.hours_without_price} hours before {cutoff.isoformat()} have no price "
+            "period configured. Add price periods covering the full range before writing."
+        )
+
     # --- 3. Write ------------------------------------------------------------
     instance = get_instance(hass)
 
