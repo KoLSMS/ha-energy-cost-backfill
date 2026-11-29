@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Statistiken auswählen",
-        "description": "Wähle die Energiestatistik (z. B. Netzbezugszähler) und die Kostenstatistik, die das Energie-Dashboard beim Hinterlegen des Preises angelegt hat (meist `sensor.<name>_cost`, bei Einspeisung `sensor.<name>_compensation`).",
+        "description": "Wähle die Energiestatistik (z. B. Netzbezugszähler) und die Kostenstatistik, die das Energie-Dashboard beim Hinterlegen des Preises angelegt hat (meist `sensor.*_cost`, bei Einspeisung `sensor.*_compensation`).",
         "data": {
           "name": "Name",
           "source_statistic": "Energiestatistik (Quelle)",
