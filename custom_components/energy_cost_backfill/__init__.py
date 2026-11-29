@@ -129,7 +129,12 @@ class BackfillManager:
                 f"ℹ️ {result.neutralised_rows} existing rows without source data were neutralised."
             )
         if result.dry_run:
-            lines.append("\n**Nothing** was written. Press “Write costs” to apply.")
+            if result.hours_without_price:
+                lines.append(
+                    "\n**Nothing** was written. **Write costs** is blocked until all hours before the cutoff are covered by a price period."
+                )
+            else:
+                lines.append("\n**Nothing** was written. Press “Write costs” to apply.")
         persistent_notification.async_create(
             self.hass,
             "\n\n".join(lines),
