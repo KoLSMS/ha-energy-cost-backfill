@@ -147,8 +147,10 @@ async def _async_period_context(
     if start_dt is not None:
         start_date = dt_util.as_local(start_dt).date()
         effective_first = max(first_date, start_date) if first_date else start_date
+        effective_first_dt = max(first_hour, start_dt) if first_hour else start_dt
     else:
         effective_first = first_date
+        effective_first_dt = first_hour
 
     cutoff_dt: datetime | None = dt_util.parse_datetime(cutoff_iso) if cutoff_iso else None
     last_date = (
@@ -157,15 +159,28 @@ async def _async_period_context(
         else None
     )
 
+    no_hours_before_cutoff = (
+        effective_first_dt is not None and cutoff_dt is not None and effective_first_dt >= cutoff_dt
+    )
+
     gaps: list[tuple[date, date]] = []
-    if effective_first is not None and last_date is not None:
+    if not no_hours_before_cutoff and effective_first is not None and last_date is not None:
         parsed_periods = [PricePeriod.from_dict(p) for p in periods]
         gaps = _uncovered_ranges(effective_first, last_date, parsed_periods)
 
     is_de = (hass.config.language or "").lower().startswith("de")
-    if gaps:
+    if no_hours_before_cutoff:
+        missing_text = (
+            "Keine (keine Verbrauchsdaten vor Stichtag)"
+            if is_de
+            else "None (no consumption data before cutoff)"
+        )
+    elif gaps:
         missing_text = ", ".join(
-            f"{s.strftime('%d.%m.%Y')} – {e.strftime('%d.%m.%Y')}" for s, e in gaps
+            s.strftime("%d.%m.%Y")
+            if s == e
+            else f"{s.strftime('%d.%m.%Y')} – {e.strftime('%d.%m.%Y')}"
+            for s, e in gaps
         )
     elif effective_first is not None and last_date is not None:
         missing_text = "Keine (alles abgedeckt)" if is_de else "None (all covered)"
