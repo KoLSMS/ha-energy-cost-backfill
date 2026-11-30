@@ -189,6 +189,7 @@ async def _async_period_context(
 
     placeholders = {
         "first_date": effective_first.strftime("%d.%m.%Y") if effective_first else "-",
+        "cutoff": _format_dt_local(cutoff_dt) if cutoff_dt else "-",
         "missing": missing_text,
     }
 
@@ -224,6 +225,13 @@ def _cutoff_default(value: str | None) -> str | None:
     return dt_util.as_local(parsed).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _format_dt_local(value: datetime | None) -> str:
+    """Format a datetime in local DD.MM.YYYY HH:MM format."""
+    if value is None:
+        return "-"
+    return dt_util.as_local(value).strftime("%d.%m.%Y %H:%M")
+
+
 def _cutoff_placeholders(
     hass: HomeAssistant, first_source: datetime | None, first_cost: datetime | None
 ) -> dict[str, str]:
@@ -241,8 +249,8 @@ def _cutoff_placeholders(
             "prices in between."
         )
     return {
-        "first_source": _cutoff_default(first_source.isoformat()) if first_source else "-",
-        "detected": _cutoff_default(first_cost.isoformat()) if first_cost else "-",
+        "first_source": _format_dt_local(first_source),
+        "detected": _format_dt_local(first_cost),
         "same_start_note": same_start_note,
     }
 

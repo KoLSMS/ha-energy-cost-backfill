@@ -31,7 +31,7 @@
       },
       "period": {
         "title": "Preiszeitraum",
-        "description": "Trage den Preis pro kWh (bzw. m³ bei Gas/Wasser) ein, der in diesem Zeitraum galt. Enddatum leer lassen für „bis heute“.\n\n**Erste Energiedaten:** {first_date}\n**Noch ohne Preis vor Stichtag:** {missing}\n\nℹ️ Beim Speichern (OK) wird noch **nichts** in der Datenbank geändert. Danach kannst du zuerst eine **Vorschau berechnen** lassen, bevor du die Kosten schreibst.\n\nBisherige Zeiträume:\n{periods}",
+        "description": "Trage den Preis pro kWh (bzw. m³ bei Gas/Wasser) ein, der in diesem Zeitraum galt. Enddatum leer lassen für „bis heute“.\n\n**Erste Verbrauchsdaten:** {first_date}\n**Stichtag:** {cutoff}\n**Noch ohne Preis vor Stichtag:** {missing}\n\nℹ️ Beim Speichern (OK) wird noch **nichts** in der Datenbank geändert. Danach kannst du zuerst eine **Vorschau berechnen** lassen, bevor du die Kosten schreibst.\n\nBisherige Zeiträume:\n{periods}",
         "data": {
           "start": "Gültig ab",
           "end": "Gültig bis (einschließlich)",
@@ -70,7 +70,7 @@
       },
       "add_period": {
         "title": "Preiszeitraum hinzufügen",
-        "description": "**Erste Energiedaten:** {first_date}\n**Noch ohne Preis vor Stichtag:** {missing}\n\nVorhandene Zeiträume:\n{periods}",
+        "description": "**Erste Verbrauchsdaten:** {first_date}\n**Stichtag:** {cutoff}\n**Noch ohne Preis vor Stichtag:** {missing}\n\nVorhandene Zeiträume:\n{periods}",
         "data": {
           "start": "Gültig ab",
           "end": "Gültig bis (einschließlich)",
