@@ -12,10 +12,18 @@
       },
       "cutoff": {
         "title": "Period to recalculate",
-        "description": "Choose the time range to recalculate. Leave **Start** empty to recalculate from the very beginning of your energy data, or set a start date/time to keep everything before it untouched.\n\nFirst data point found in the cost statistic: **{detected}**\n\n⚠️ If you already entered values manually, the detected date is your earliest manual value – please correct the cutoff.",
+        "description": "By default, costs are recalculated from the **very beginning of your consumption data** up to the **cutoff**.\n\n- **First consumption data:** {first_source}\n- **First cost value:** {detected}{same_start_note}\n\n⚠️ If you already entered values manually, the detected cost date is your earliest manual value – please adjust the cutoff.",
         "data": {
-          "start": "Start (inclusive, optional)",
           "cutoff": "End / Cutoff (exclusive)"
+        },
+        "sections": {
+          "advanced": {
+            "name": "Optional: Only recalculate from a specific start date",
+            "description": "Leave empty to start from the very beginning ({first_source}). Set a start date/time to keep everything before it untouched.",
+            "data": {
+              "start": "Start (inclusive, optional)"
+            }
+          }
         }
       },
       "period": {
@@ -93,11 +101,19 @@
       },
       "cutoff": {
         "title": "Change start / cutoff",
-        "description": "Choose the time range to recalculate when you press **Write costs**. Leave **Start** empty to start from the very beginning of your energy data, or set a start date/time to keep everything before it untouched. Everything from **Cutoff** onwards is kept and only shifted by the difference.",
+        "description": "By default, costs are recalculated from the **very beginning of your consumption data** ({first_source}) up to the **cutoff** when you press **Write costs**. Everything from **Cutoff** onwards is kept and only shifted by the difference.{same_start_note}",
         "data": {
-          "start": "Start (inclusive, optional)",
           "cutoff": "End / Cutoff (exclusive)",
           "back": "Back to menu (discard changes)"
+        },
+        "sections": {
+          "advanced": {
+            "name": "Optional: Only recalculate from a specific start date",
+            "description": "Leave empty to start from the very beginning ({first_source}). Set a start date/time to keep everything before it untouched.",
+            "data": {
+              "start": "Start (inclusive, optional)"
+            }
+          }
         }
       }
     },

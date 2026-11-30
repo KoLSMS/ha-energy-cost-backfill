@@ -11,6 +11,7 @@ from homeassistant.components.recorder.statistics import async_list_statistic_id
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 
@@ -208,6 +209,29 @@ def _cutoff_default(value: str | None) -> str | None:
     return dt_util.as_local(parsed).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _cutoff_placeholders(
+    hass: HomeAssistant, first_source: datetime | None, first_cost: datetime | None
+) -> dict[str, str]:
+    """Return description placeholders for the cutoff form."""
+    is_de = (hass.config.language or "").lower().startswith("de")
+    same_start_note = ""
+    if first_source is not None and first_cost is not None and first_source >= first_cost:
+        same_start_note = (
+            "\n\nℹ️ **Hinweis:** Deine Kostenstatistik beginnt bereits zusammen mit deinen "
+            "Verbrauchsdaten – ein Nachtragen ist nur nötig, wenn du dazwischen falsche "
+            "Preise korrigieren willst."
+            if is_de
+            else "\n\nℹ️ **Note:** Your cost statistic already starts together with your "
+            "consumption data – backfilling is only needed if you want to correct wrong "
+            "prices in between."
+        )
+    return {
+        "first_source": _cutoff_default(first_source.isoformat()) if first_source else "-",
+        "detected": _cutoff_default(first_cost.isoformat()) if first_cost else "-",
+        "same_start_note": same_start_note,
+    }
+
+
 def _period_schema(
     *, include_add_another: bool = False, include_back: bool = False
 ) -> vol.Schema:
@@ -323,7 +347,9 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
         """Choose the period (optional start, required cutoff) to recalculate."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            raw_start = user_input.get(CONF_START)
+            raw_start = (user_input.get("advanced") or {}).get(CONF_START) or user_input.get(
+                CONF_START
+            )
             start: str | None = None
             if raw_start:
                 start = _parse_cutoff(raw_start)
@@ -338,12 +364,16 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._data[CONF_CUTOFF] = cutoff
                 return await self.async_step_period()
 
-        first = await async_find_first_hour(self.hass, self._data[CONF_COST_STATISTIC])
-        default = _cutoff_default(first.isoformat()) if first else None
+        first_source = await async_find_first_hour(self.hass, self._data[CONF_SOURCE_STATISTIC])
+        first_cost = await async_find_first_hour(self.hass, self._data[CONF_COST_STATISTIC])
+        default = _cutoff_default(first_cost.isoformat()) if first_cost else None
         schema = vol.Schema(
             {
-                vol.Optional(CONF_START): selector.DateTimeSelector(),
                 vol.Required(CONF_CUTOFF): selector.DateTimeSelector(),
+                vol.Optional("advanced"): section(
+                    vol.Schema({vol.Optional(CONF_START): selector.DateTimeSelector()}),
+                    {"collapsed": True},
+                ),
             }
         )
         return self.async_show_form(
@@ -353,7 +383,7 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
                 user_input if user_input is not None else ({CONF_CUTOFF: default} if default else {}),
             ),
             errors=errors,
-            description_placeholders={"detected": default or "-"},
+            description_placeholders=_cutoff_placeholders(self.hass, first_source, first_cost),
         )
 
     async def async_step_period(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -591,7 +621,9 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
         if user_input is not None:
             if user_input.get(CONF_BACK):
                 return await self.async_step_init()
-            raw_start = user_input.get(CONF_START)
+            raw_start = (user_input.get("advanced") or {}).get(CONF_START) or user_input.get(
+                CONF_START
+            )
             start: str | None = None
             if raw_start:
                 start = _parse_cutoff(raw_start)
@@ -607,24 +639,35 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
                 self._start = start
                 self._cutoff = cutoff
                 return await self.async_step_init()
+
+        first_source = await async_find_first_hour(
+            self.hass, self.config_entry.data[CONF_SOURCE_STATISTIC]
+        )
+        first_cost = await async_find_first_hour(
+            self.hass, self.config_entry.data[CONF_COST_STATISTIC]
+        )
         schema = vol.Schema(
             {
-                vol.Optional(CONF_START): selector.DateTimeSelector(),
                 vol.Optional(CONF_CUTOFF): selector.DateTimeSelector(),
+                vol.Optional("advanced"): section(
+                    vol.Schema({vol.Optional(CONF_START): selector.DateTimeSelector()}),
+                    {"collapsed": self._start is None},
+                ),
                 vol.Optional(CONF_BACK, default=False): selector.BooleanSelector(),
             }
         )
         suggested: dict[str, Any] = {}
-        if start_val := _cutoff_default(self._start):
-            suggested[CONF_START] = start_val
         if cutoff_val := _cutoff_default(self._cutoff):
             suggested[CONF_CUTOFF] = cutoff_val
+        if start_val := _cutoff_default(self._start):
+            suggested["advanced"] = {CONF_START: start_val}
         return self.async_show_form(
             step_id="cutoff",
             data_schema=self.add_suggested_values_to_schema(
                 schema, user_input if user_input is not None else suggested
             ),
             errors=errors,
+            description_placeholders=_cutoff_placeholders(self.hass, first_source, first_cost),
         )
 
     async def async_step_save(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
