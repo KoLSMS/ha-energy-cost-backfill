@@ -30,7 +30,7 @@ This integration solves two common problems in the Home Assistant Energy Dashboa
 - **English & German UI:** Automatically uses German when Home Assistant is set to German, and English for all other languages.
 
 > [!IMPORTANT]
-> **Not for dynamic electricity tariffs**
+> **Not for dynamic tariffs**
 > This integration is designed exclusively for **fixed prices per date range** (one price per kWh/m³ for each configured period). It is **not** suitable for dynamic or spot-market tariffs (such as Tibber, aWATTar, Nord Pool, or Octopus Agile) where prices change every hour or 15 minutes.
 
 ## How it works
