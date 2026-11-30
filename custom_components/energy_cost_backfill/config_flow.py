@@ -308,9 +308,13 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             if user_input[CONF_SOURCE_STATISTIC] == user_input[CONF_COST_STATISTIC]:
                 errors["base"] = "same_statistic"
+            elif any(
+                entry.unique_id == user_input[CONF_COST_STATISTIC]
+                or entry.data.get(CONF_COST_STATISTIC) == user_input[CONF_COST_STATISTIC]
+                for entry in self._async_current_entries()
+            ):
+                return self.async_abort(reason="already_configured")
             else:
-                await self.async_set_unique_id(user_input[CONF_COST_STATISTIC])
-                self._abort_if_unique_id_configured()
                 self._data.update(user_input)
                 return await self.async_step_cutoff()
 
@@ -396,6 +400,8 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 self._periods.append(period)
                 if not user_input.get(CONF_ADD_ANOTHER):
+                    await self.async_set_unique_id(self._data[CONF_COST_STATISTIC])
+                    self._abort_if_unique_id_configured()
                     return self.async_create_entry(
                         title=self._data.pop(CONF_NAME),
                         data=self._data,
