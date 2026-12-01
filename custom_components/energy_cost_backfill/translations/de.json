@@ -15,14 +15,16 @@
         "description": "- **Erste Verbrauchsdaten:** {first_source}\n- **Erster Kostenwert:** {detected}{mode_hint}",
         "menu_options": {
           "backfill": "Fehlende Kosten nachtragen (vor dem ersten Kostenwert)",
-          "fix": "Bestehenden Zeitraum korrigieren (z. B. falscher Preis / Tarifwechsel)"
+          "fix": "Bestehenden Zeitraum korrigieren (z. B. falscher Preis / Tarifwechsel)",
+          "user": "Zurück zur Statistik-Auswahl"
         }
       },
       "backfill": {
         "title": "Fehlende Kosten nachtragen",
         "description": "Berechnet alle fehlenden Kosten **von Beginn an** ({first_source}) bis zum gewählten Endzeitpunkt.{same_start_note}\n\n⚠️ Hast du bereits manuell Werte nachgetragen, ist der erkannte Kostenwert dein frühester manueller Eintrag – bitte den Endzeitpunkt anpassen.",
         "data": {
-          "cutoff": "Nachberechnen bis"
+          "cutoff": "Nachberechnen bis",
+          "back": "Zurück zum vorherigen Schritt"
         },
         "data_description": {
           "cutoff": "Alle Stunden VOR diesem Zeitpunkt werden neu berechnet. Ab genau diesem Zeitpunkt bleiben deine vorhandenen Kostenwerte erhalten (z. B. weil dort das Energie-Dashboard übernommen hat)."
@@ -33,7 +35,8 @@
         "description": "Nur die Stunden zwischen **Von** und **Bis** werden mit deinen neuen Preisen neu berechnet. Alles vor **Von** bleibt unverändert; alles ab **Bis** bleibt erhalten und wird nur um die Differenz verschoben.",
         "data": {
           "start": "Von (inklusive)",
-          "cutoff": "Bis (exklusive)"
+          "cutoff": "Bis (exklusive)",
+          "back": "Zurück zum vorherigen Schritt"
         },
         "data_description": {
           "start": "Ab diesem Zeitpunkt wird neu berechnet. Alles davor bleibt unverändert.",
@@ -47,7 +50,8 @@
           "start": "Gültig ab",
           "end": "Gültig bis (einschließlich)",
           "price": "Preis pro Einheit",
-          "add_another": "Weiteren Zeitraum hinzufügen"
+          "add_another": "Weiteren Zeitraum hinzufügen",
+          "back": "Zurück zum vorherigen Schritt"
         },
         "data_description": {
           "add_another": "Mit OK wird noch nichts in der Datenbank geändert. Danach kannst du zuerst „Vorschau berechnen“ ausführen, bevor Kosten geschrieben werden."
@@ -59,7 +63,8 @@
       "invalid_date": "Ungültiges Datum.",
       "end_before_start": "Das Enddatum liegt vor dem Startdatum.",
       "overlap": "Der Zeitraum überschneidet sich mit einem vorhandenen Zeitraum.",
-      "start_after_cutoff": "Der Start muss vor dem Stichtag liegen."
+      "start_after_cutoff": "Der Start muss vor dem Stichtag liegen.",
+      "missing_fields": "Bitte Startdatum und Preis ausfüllen (oder „Zurück zum vorherigen Schritt“ aktivieren)."
     },
     "abort": {
       "already_configured": "Diese Kostenstatistik ist bereits eingerichtet.",

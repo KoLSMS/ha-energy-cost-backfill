@@ -339,6 +339,7 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
         self._periods: list[dict[str, Any]] = []
+        self._mode: str = "backfill"
 
     @staticmethod
     @callback
@@ -386,7 +387,7 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(
             step_id="user",
-            data_schema=self.add_suggested_values_to_schema(schema, user_input or {}),
+            data_schema=self.add_suggested_values_to_schema(schema, user_input or self._data),
             errors=errors,
         )
 
@@ -396,7 +397,7 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
         first_cost = await async_find_first_hour(self.hass, self._data[CONF_COST_STATISTIC])
         return self.async_show_menu(
             step_id="mode",
-            menu_options=["backfill", "fix"],
+            menu_options=["backfill", "fix", "user"],
             description_placeholders=_cutoff_placeholders(self.hass, first_source, first_cost),
         )
 
@@ -404,9 +405,14 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Backfill missing costs from the very beginning up to a cutoff."""
+        self._mode = "backfill"
         errors: dict[str, str] = {}
         if user_input is not None:
-            if (cutoff := _parse_cutoff(user_input[CONF_CUTOFF])) is None:
+            if user_input.get(CONF_BACK):
+                return await self.async_step_mode()
+            raw_cutoff = user_input.get(CONF_CUTOFF)
+            cutoff: str | None = None
+            if not raw_cutoff or (cutoff := _parse_cutoff(raw_cutoff)) is None:
                 errors[CONF_CUTOFF] = "invalid_date"
             if not errors:
                 self._data[CONF_START] = None
@@ -415,8 +421,15 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
 
         first_source = await async_find_first_hour(self.hass, self._data[CONF_SOURCE_STATISTIC])
         first_cost = await async_find_first_hour(self.hass, self._data[CONF_COST_STATISTIC])
-        default = _cutoff_default(first_cost.isoformat()) if first_cost else None
-        schema = vol.Schema({vol.Required(CONF_CUTOFF): selector.DateTimeSelector()})
+        default = _cutoff_default(self._data.get(CONF_CUTOFF)) or (
+            _cutoff_default(first_cost.isoformat()) if first_cost else None
+        )
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_CUTOFF): selector.DateTimeSelector(),
+                vol.Optional(CONF_BACK, default=False): selector.BooleanSelector(),
+            }
+        )
         return self.async_show_form(
             step_id="backfill",
             data_schema=self.add_suggested_values_to_schema(
@@ -429,13 +442,18 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_fix(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Fix an existing period with explicit From and Until timestamps."""
+        self._mode = "fix"
         errors: dict[str, str] = {}
         if user_input is not None:
-            start = _parse_cutoff(user_input[CONF_START])
-            if start is None:
+            if user_input.get(CONF_BACK):
+                return await self.async_step_mode()
+            raw_start = user_input.get(CONF_START)
+            start: str | None = None
+            if not raw_start or (start := _parse_cutoff(raw_start)) is None:
                 errors[CONF_START] = "invalid_date"
-            cutoff = _parse_cutoff(user_input[CONF_CUTOFF])
-            if cutoff is None:
+            raw_cutoff = user_input.get(CONF_CUTOFF)
+            cutoff: str | None = None
+            if not raw_cutoff or (cutoff := _parse_cutoff(raw_cutoff)) is None:
                 errors[CONF_CUTOFF] = "invalid_date"
             if not errors and start is not None and cutoff is not None and start >= cutoff:
                 errors["base"] = "start_after_cutoff"
@@ -448,13 +466,21 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
         first_cost = await async_find_first_hour(self.hass, self._data[CONF_COST_STATISTIC])
         schema = vol.Schema(
             {
-                vol.Required(CONF_START): selector.DateTimeSelector(),
-                vol.Required(CONF_CUTOFF): selector.DateTimeSelector(),
+                vol.Optional(CONF_START): selector.DateTimeSelector(),
+                vol.Optional(CONF_CUTOFF): selector.DateTimeSelector(),
+                vol.Optional(CONF_BACK, default=False): selector.BooleanSelector(),
             }
         )
+        suggested: dict[str, Any] = {}
+        if start_val := _cutoff_default(self._data.get(CONF_START)):
+            suggested[CONF_START] = start_val
+        if cutoff_val := _cutoff_default(self._data.get(CONF_CUTOFF)):
+            suggested[CONF_CUTOFF] = cutoff_val
         return self.async_show_form(
             step_id="fix",
-            data_schema=self.add_suggested_values_to_schema(schema, user_input or {}),
+            data_schema=self.add_suggested_values_to_schema(
+                schema, user_input if user_input is not None else suggested
+            ),
             errors=errors,
             description_placeholders=_cutoff_placeholders(self.hass, first_source, first_cost),
         )
@@ -463,6 +489,10 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
         """Add price periods."""
         errors: dict[str, str] = {}
         if user_input is not None:
+            if user_input.get(CONF_BACK):
+                if self._mode == "fix":
+                    return await self.async_step_fix()
+                return await self.async_step_backfill()
             period, error = _validate_period(user_input, self._periods)
             if error:
                 errors["base"] = error
@@ -492,7 +522,7 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
             user_input,
         )
         schema = self.add_suggested_values_to_schema(
-            _period_schema(include_add_another=True), suggested
+            _period_schema(include_add_another=True, include_back=True), suggested
         )
         return self.async_show_form(
             step_id="period",

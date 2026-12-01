@@ -15,14 +15,16 @@
         "description": "- **First consumption data:** {first_source}\n- **First cost value:** {detected}{mode_hint}",
         "menu_options": {
           "backfill": "Backfill missing costs (before the first cost value)",
-          "fix": "Fix existing period (e.g. wrong price or tariff change)"
+          "fix": "Fix existing period (e.g. wrong price or tariff change)",
+          "user": "Back to statistic selection"
         }
       },
       "backfill": {
         "title": "Backfill missing costs",
         "description": "Calculates all missing costs **from the very beginning** ({first_source}) up to the selected end time.{same_start_note}\n\n⚠️ If you already entered values manually, the detected cost date is your earliest manual value – please adjust the end time accordingly.",
         "data": {
-          "cutoff": "Backfill until"
+          "cutoff": "Backfill until",
+          "back": "Back to previous step"
         },
         "data_description": {
           "cutoff": "All hours before this date/time are recalculated. From this exact time onwards, existing cost values are kept (e.g. where the Energy Dashboard took over)."
@@ -33,7 +35,8 @@
         "description": "Only the hours between **From** and **Until** are recalculated with your new prices. Everything before **From** remains untouched; everything from **Until** onwards is kept and shifted by the difference.",
         "data": {
           "start": "From (inclusive)",
-          "cutoff": "Until (exclusive)"
+          "cutoff": "Until (exclusive)",
+          "back": "Back to previous step"
         },
         "data_description": {
           "start": "Recalculation starts at this time. Everything before it remains unchanged.",
@@ -47,7 +50,8 @@
           "start": "Valid from",
           "end": "Valid until (inclusive)",
           "price": "Price per unit",
-          "add_another": "Add another period"
+          "add_another": "Add another period",
+          "back": "Back to previous step"
         },
         "data_description": {
           "add_another": "Clicking OK will not change anything in your database yet. Afterwards you can run Calculate preview before writing any costs."
@@ -59,7 +63,8 @@
       "invalid_date": "Invalid date.",
       "end_before_start": "End date is before the start date.",
       "overlap": "The period overlaps an existing period.",
-      "start_after_cutoff": "Start must be before the cutoff."
+      "start_after_cutoff": "Start must be before the cutoff.",
+      "missing_fields": "Please fill in start date and price (or enable Back to previous step)."
     },
     "abort": {
       "already_configured": "This cost statistic is already configured.",
