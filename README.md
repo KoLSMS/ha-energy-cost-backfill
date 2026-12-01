@@ -14,7 +14,8 @@
 </p>
 
 > [!NOTE]
-> **Inspiration:** The idea and motivation for this integration were sparked by [simon42](https://www.youtube.com/@simon42) and especially [this video](https://www.youtube.com/watch?v=v6iW8YGtaz4) — thank you for the great Home Assistant content!
+> **Inspiration & Special Thanks:**  
+> This integration would not exist without [simon42](https://www.youtube.com/@simon42). I have been following his channel for years and watched every single one of his videos. It was [this specific video](https://www.youtube.com/watch?v=v6iW8YGtaz4) that finally sparked my motivation to build a clean, UI-based solution myself — and that is how **Energy Cost Backfill & Fix** was born. Thank you for all the incredible Home Assistant content you have created over the years!
 
 ## Why?
 
