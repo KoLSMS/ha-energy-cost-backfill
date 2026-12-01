@@ -61,6 +61,7 @@
     "error": {
       "same_statistic": "Quelle und Ziel müssen unterschiedlich sein.",
       "invalid_date": "Ungültiges Datum.",
+      "future_date": "Der Endzeitpunkt darf nicht in der Zukunft liegen.",
       "end_before_start": "Das Enddatum liegt vor dem Startdatum.",
       "overlap": "Der Zeitraum überschneidet sich mit einem vorhandenen Zeitraum.",
       "start_after_cutoff": "Der Start muss vor dem Stichtag liegen.",
@@ -141,6 +142,7 @@
     },
     "error": {
       "invalid_date": "Ungültiges Datum.",
+      "future_date": "Der Endzeitpunkt darf nicht in der Zukunft liegen.",
       "end_before_start": "Das Enddatum liegt vor dem Startdatum.",
       "overlap": "Der Zeitraum überschneidet sich mit einem vorhandenen Zeitraum.",
       "start_after_cutoff": "Der Start muss vor dem Stichtag liegen.",

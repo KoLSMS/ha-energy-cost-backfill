@@ -61,6 +61,7 @@
     "error": {
       "same_statistic": "Source and target must be different.",
       "invalid_date": "Invalid date.",
+      "future_date": "End time must not be in the future.",
       "end_before_start": "End date is before the start date.",
       "overlap": "The period overlaps an existing period.",
       "start_after_cutoff": "Start must be before the cutoff.",
@@ -141,6 +142,7 @@
     },
     "error": {
       "invalid_date": "Invalid date.",
+      "future_date": "End time must not be in the future.",
       "end_before_start": "End date is before the start date.",
       "overlap": "The period overlaps an existing period.",
       "start_after_cutoff": "Start must be before the cutoff.",

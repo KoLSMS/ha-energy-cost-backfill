@@ -219,6 +219,12 @@ def _parse_cutoff(value: str) -> str | None:
     return floor_to_hour(parsed).isoformat()
 
 
+def _is_future(iso_value: str) -> bool:
+    """Return True if the parsed timestamp lies in the future."""
+    parsed = dt_util.parse_datetime(iso_value)
+    return parsed is not None and parsed > dt_util.utcnow()
+
+
 def _cutoff_default(value: str | None) -> str | None:
     if not value or (parsed := dt_util.parse_datetime(value)) is None:
         return None
@@ -414,6 +420,8 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
             cutoff: str | None = None
             if not raw_cutoff or (cutoff := _parse_cutoff(raw_cutoff)) is None:
                 errors[CONF_CUTOFF] = "invalid_date"
+            elif _is_future(cutoff):
+                errors[CONF_CUTOFF] = "future_date"
             if not errors:
                 self._data[CONF_START] = None
                 self._data[CONF_CUTOFF] = cutoff
@@ -455,6 +463,8 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
             cutoff: str | None = None
             if not raw_cutoff or (cutoff := _parse_cutoff(raw_cutoff)) is None:
                 errors[CONF_CUTOFF] = "invalid_date"
+            elif _is_future(cutoff):
+                errors[CONF_CUTOFF] = "future_date"
             if not errors and start is not None and cutoff is not None and start >= cutoff:
                 errors["base"] = "start_after_cutoff"
             if not errors:
@@ -738,6 +748,8 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
             cutoff: str | None = None
             if not raw_cutoff or (cutoff := _parse_cutoff(raw_cutoff)) is None:
                 errors[CONF_CUTOFF] = "invalid_date"
+            elif _is_future(cutoff):
+                errors[CONF_CUTOFF] = "future_date"
             if not errors and start is not None and cutoff is not None and start >= cutoff:
                 errors["base"] = "start_after_cutoff"
             if not errors:

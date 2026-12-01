@@ -220,6 +220,8 @@ async def async_backfill(
 ) -> BackfillResult:
     """Calculate and (unless dry_run) write the historic cost statistics."""
     cutoff = floor_to_hour(cutoff)
+    if cutoff > dt_util.utcnow():
+        raise BackfillError("End time must not be in the future")
     start_bound = floor_to_hour(start) if start is not None else None
     if start_bound is not None and start_bound >= cutoff:
         raise BackfillError("Start date must be before the cutoff")
