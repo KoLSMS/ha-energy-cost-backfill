@@ -14,7 +14,7 @@
 </p>
 
 > [!NOTE]
-> **Inspiration:** The idea and motivation for this integration were sparked by [simon42](https://www.youtube.com/@simon42) — thank you for the great Home Assistant content!
+> **Inspiration:** The idea and motivation for this integration were sparked by [simon42](https://www.youtube.com/@simon42) and especially [this video](https://www.youtube.com/watch?v=v6iW8YGtaz4) — thank you for the great Home Assistant content!
 
 ## Why?
 
