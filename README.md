@@ -33,6 +33,21 @@ This integration solves two common problems in the Home Assistant Energy Dashboa
 - **Seamless continuity:** All existing cost rows from the cutoff onwards are shifted by the difference so the Energy Dashboard shows no jump or negative spike.
 - **English & German UI:** Automatically uses German when Home Assistant is set to German, and English for all other languages.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><strong>1. Mode selection</strong></td>
+    <td align="center"><strong>2. Price periods</strong></td>
+    <td align="center"><strong>3. Device page &amp; preview</strong></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/mode-selection.png" alt="Mode selection dialog" width="280" /></td>
+    <td><img src="docs/screenshots/price-period.png" alt="Price period dialog" width="280" /></td>
+    <td><img src="docs/screenshots/device-overview.png" alt="Device overview cards" width="240" /></td>
+  </tr>
+</table>
+
 > [!IMPORTANT]
 > **Not for dynamic tariffs**
 > This integration is designed exclusively for **fixed prices per date range** (one price per kWh/m³ for each configured period). It is **not** suitable for dynamic or spot-market tariffs (such as Tibber, aWATTar, Nord Pool, or Octopus Agile) where prices change every hour or 15 minutes.
