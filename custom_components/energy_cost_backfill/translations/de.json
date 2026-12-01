@@ -156,7 +156,8 @@
     },
     "sensor": {
       "calculated_cost": { "name": "Berechnete historische Kosten" },
-      "recalculation_period": { "name": "Zeitraum für Neuberechnung" },
+      "recalculation_start": { "name": "Berechnen ab" },
+      "recalculation_end": { "name": "Berechnen bis" },
       "price_periods": { "name": "Hinterlegte Preise" }
     }
   },

@@ -34,7 +34,8 @@ async def async_setup_entry(
     async_add_entities(
         [
             BackfillResultSensor(hass, entry),
-            BackfillPeriodSensor(hass, entry),
+            BackfillStartSensor(hass, entry),
+            BackfillEndSensor(entry),
             BackfillPricesSensor(hass, entry),
         ]
     )
@@ -87,30 +88,27 @@ class BackfillResultSensor(SensorEntity):
         return attrs
 
 
-class BackfillPeriodSensor(SensorEntity):
-    """Displays the configured start and cutoff window."""
+class BackfillStartSensor(SensorEntity):
+    """Displays the configured start timestamp (or Beginning when unset)."""
 
     _attr_has_entity_name = True
-    _attr_translation_key = "recalculation_period"
+    _attr_translation_key = "recalculation_start"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_icon = "mdi:calendar-range"
+    _attr_icon = "mdi:calendar-start"
 
     def __init__(self, hass: HomeAssistant, entry: BackfillConfigEntry) -> None:
         self._hass = hass
         self._manager: BackfillManager = entry.runtime_data
-        self._attr_unique_id = f"{entry.entry_id}_recalculation_period"
+        self._attr_unique_id = f"{entry.entry_id}_recalculation_start"
         self._attr_device_info = device_info(entry)
 
     @property
     def native_value(self) -> str:
         start = self._manager.start
         if start is not None:
-            start_str = dt_util.as_local(start).strftime("%d.%m.%Y %H:%M")
-        else:
-            is_de = (self._hass.config.language or "").lower().startswith("de")
-            start_str = "Beginn" if is_de else "Beginning"
-        cutoff_str = dt_util.as_local(self._manager.cutoff).strftime("%d.%m.%Y %H:%M")
-        return _truncate_state(f"{start_str} – {cutoff_str}")
+            return dt_util.as_local(start).strftime("%d.%m.%Y %H:%M")
+        is_de = (self._hass.config.language or "").lower().startswith("de")
+        return "Beginn" if is_de else "Beginning"
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -118,6 +116,31 @@ class BackfillPeriodSensor(SensorEntity):
             "source_statistic": self._manager.source_statistic,
             "cost_statistic": self._manager.cost_statistic,
             "start": self._manager.start.isoformat() if self._manager.start else None,
+        }
+
+
+class BackfillEndSensor(SensorEntity):
+    """Displays the configured end (cutoff) timestamp."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "recalculation_end"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:calendar-end"
+
+    def __init__(self, entry: BackfillConfigEntry) -> None:
+        self._manager: BackfillManager = entry.runtime_data
+        self._attr_unique_id = f"{entry.entry_id}_recalculation_end"
+        self._attr_device_info = device_info(entry)
+
+    @property
+    def native_value(self) -> str:
+        return dt_util.as_local(self._manager.cutoff).strftime("%d.%m.%Y %H:%M")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "source_statistic": self._manager.source_statistic,
+            "cost_statistic": self._manager.cost_statistic,
             "cutoff": self._manager.cutoff.isoformat(),
         }
 
