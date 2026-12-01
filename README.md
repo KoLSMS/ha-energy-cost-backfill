@@ -13,6 +13,9 @@
   Backfill missing historic costs or fix incorrect prices for <strong>electricity, gas, and water</strong> in the Home Assistant <strong>energy dashboard</strong> — without manual database edits.
 </p>
 
+> [!NOTE]
+> **Inspiration:** The idea and motivation for this integration were sparked by [simon42](https://www.youtube.com/@simon42) — thank you for the great Home Assistant content!
+
 ## Why?
 
 This integration solves two common problems in the Home Assistant Energy Dashboard — for **electricity (consumption & feed-in), gas, and water**:
