@@ -88,8 +88,13 @@ class BackfillManager:
     async def async_run(self, dry_run: bool) -> BackfillResult:
         """Run the calculation and (optionally) write the statistics."""
         if not self.periods:
+            is_de = (self.hass.config.language or "").lower().startswith("de")
             raise ServiceValidationError(
-                "No price periods configured – add at least one in the options"
+                "Keine Preise hinterlegt – bitte unter „Konfigurieren → Preiszeitraum hinzufügen“ "
+                "mindestens einen Preis eintragen."
+                if is_de
+                else "No prices configured – please add at least one price under "
+                "Configure → Add price period."
             )
         if self._lock.locked():
             raise ServiceValidationError("A backfill is already running")

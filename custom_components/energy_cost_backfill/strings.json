@@ -155,7 +155,7 @@
     "sensor": {
       "calculated_cost": { "name": "Calculated historic costs" },
       "recalculation_period": { "name": "Period to recalculate" },
-      "price_periods": { "name": "Configured price periods" }
+      "price_periods": { "name": "Configured prices" }
     }
   },
   "services": {

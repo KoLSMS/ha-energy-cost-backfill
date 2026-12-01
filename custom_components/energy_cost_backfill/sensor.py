@@ -35,7 +35,7 @@ async def async_setup_entry(
         [
             BackfillResultSensor(hass, entry),
             BackfillPeriodSensor(hass, entry),
-            BackfillPricesSensor(entry),
+            BackfillPricesSensor(hass, entry),
         ]
     )
 
@@ -130,7 +130,8 @@ class BackfillPricesSensor(SensorEntity):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_icon = "mdi:cash-multiple"
 
-    def __init__(self, entry: BackfillConfigEntry) -> None:
+    def __init__(self, hass: HomeAssistant, entry: BackfillConfigEntry) -> None:
+        self._hass = hass
         self._entry = entry
         self._manager: BackfillManager = entry.runtime_data
         self._attr_unique_id = f"{entry.entry_id}_price_periods"
@@ -143,7 +144,8 @@ class BackfillPricesSensor(SensorEntity):
             key=lambda p: p[CONF_PERIOD_START],
         )
         if not periods:
-            return "-"
+            is_de = (self._hass.config.language or "").lower().startswith("de")
+            return "Keine Preise hinterlegt" if is_de else "No prices configured"
         parts: list[str] = []
         for p in periods:
             start = date.fromisoformat(p[CONF_PERIOD_START]).strftime("%d.%m.%Y")
