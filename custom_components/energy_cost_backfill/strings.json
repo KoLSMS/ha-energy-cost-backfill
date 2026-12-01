@@ -10,28 +10,39 @@
           "cost_statistic": "Cost statistic (target)"
         }
       },
-      "cutoff": {
-        "title": "Period to recalculate",
-        "description": "By default, costs are recalculated from the **very beginning of your consumption data** up to the **cutoff**.\n\n- **First consumption data:** {first_source}\n- **First cost value:** {detected}{same_start_note}\n\n⚠️ If you already entered values manually, the detected cost date is your earliest manual value – please adjust the cutoff.",
+      "mode": {
+        "title": "What do you want to do?",
+        "description": "- **First consumption data:** {first_source}\n- **First cost value:** {detected}{mode_hint}",
+        "menu_options": {
+          "backfill": "Backfill missing costs (before the first cost value)",
+          "fix": "Fix existing period (e.g. wrong price or tariff change)"
+        }
+      },
+      "backfill": {
+        "title": "Backfill missing costs",
+        "description": "Calculates all missing costs **from the very beginning** ({first_source}) up to the selected end time.{same_start_note}\n\n⚠️ If you already entered values manually, the detected cost date is your earliest manual value – please adjust the end time accordingly.",
         "data": {
-          "cutoff": "Recalculate until (cutoff)"
+          "cutoff": "Backfill until"
         },
         "data_description": {
           "cutoff": "All hours before this date/time are recalculated. From this exact time onwards, existing cost values are kept (e.g. where the Energy Dashboard took over)."
+        }
+      },
+      "fix": {
+        "title": "Select period to fix",
+        "description": "Only the hours between **From** and **Until** are recalculated with your new prices. Everything before **From** remains untouched; everything from **Until** onwards is kept and shifted by the difference.",
+        "data": {
+          "start": "From (inclusive)",
+          "cutoff": "Until (exclusive)"
         },
-        "sections": {
-          "advanced": {
-            "name": "Optional: Only recalculate from a specific start date",
-            "description": "Leave empty to start from the very beginning ({first_source}). Set a start date/time to keep everything before it untouched.",
-            "data": {
-              "start": "Recalculate from (optional)"
-            }
-          }
+        "data_description": {
+          "start": "Recalculation starts at this time. Everything before it remains unchanged.",
+          "cutoff": "All hours before this time are recalculated. Everything from this time onwards is kept."
         }
       },
       "period": {
         "title": "Price period",
-        "description": "Enter the price per kWh (or m³ for gas/water) that was valid in this period. Leave the end date empty for an open end.\n\n**First consumption data:** {first_date}\n**Cutoff:** {cutoff}\n**Still uncovered before cutoff:** {missing}\n\nℹ️ Clicking OK will **not** change anything in your database yet. Afterwards you can run **Calculate preview** first before writing any costs.\n\nPeriods so far:\n{periods}",
+        "description": "Enter the price per kWh (or m³ for gas/water) that was valid in this period. Leave the end date empty for an open end.\n\n**First consumption data:** {first_date}\n**Recalculate until:** {cutoff}\n**Still uncovered:** {missing}\n\nℹ️ Clicking OK will **not** change anything in your database yet. Afterwards you can run **Calculate preview** first before writing any costs.\n\nPeriods so far:\n{periods}",
         "data": {
           "start": "Valid from",
           "end": "Valid until (inclusive)",
@@ -70,7 +81,7 @@
       },
       "add_period": {
         "title": "Add price period",
-        "description": "**First consumption data:** {first_date}\n**Cutoff:** {cutoff}\n**Still uncovered before cutoff:** {missing}\n\nExisting periods:\n{periods}",
+        "description": "**First consumption data:** {first_date}\n**Recalculate until:** {cutoff}\n**Still uncovered:** {missing}\n\nExisting periods:\n{periods}",
         "data": {
           "start": "Valid from",
           "end": "Valid until (inclusive)",

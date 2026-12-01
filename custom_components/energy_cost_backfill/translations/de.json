@@ -10,28 +10,39 @@
           "cost_statistic": "Kostenstatistik (Ziel)"
         }
       },
-      "cutoff": {
-        "title": "Zeitraum festlegen",
-        "description": "Standardmäßig werden alle Kosten **ab dem ersten Verbrauchswert** bis zum **Stichtag** neu berechnet.\n\n- **Erste Verbrauchsdaten:** {first_source}\n- **Erster Kostenwert:** {detected}{same_start_note}\n\n⚠️ Hast du bereits manuell Werte nachgetragen, ist der erkannte Kostenwert dein frühester manueller Eintrag – bitte den Stichtag anpassen.",
+      "mode": {
+        "title": "Was möchtest du tun?",
+        "description": "- **Erste Verbrauchsdaten:** {first_source}\n- **Erster Kostenwert:** {detected}{mode_hint}",
+        "menu_options": {
+          "backfill": "Fehlende Kosten nachtragen (vor dem ersten Kostenwert)",
+          "fix": "Bestehenden Zeitraum korrigieren (z. B. falscher Preis / Tarifwechsel)"
+        }
+      },
+      "backfill": {
+        "title": "Fehlende Kosten nachtragen",
+        "description": "Berechnet alle fehlenden Kosten **von Beginn an** ({first_source}) bis zum gewählten Endzeitpunkt.{same_start_note}\n\n⚠️ Hast du bereits manuell Werte nachgetragen, ist der erkannte Kostenwert dein frühester manueller Eintrag – bitte den Endzeitpunkt anpassen.",
         "data": {
-          "cutoff": "Bis wann neu berechnen (Stichtag)"
+          "cutoff": "Nachberechnen bis"
         },
         "data_description": {
           "cutoff": "Alle Stunden VOR diesem Zeitpunkt werden neu berechnet. Ab genau diesem Zeitpunkt bleiben deine vorhandenen Kostenwerte erhalten (z. B. weil dort das Energie-Dashboard übernommen hat)."
+        }
+      },
+      "fix": {
+        "title": "Zeitraum zum Korrigieren festlegen",
+        "description": "Nur die Stunden zwischen **Von** und **Bis** werden mit deinen neuen Preisen neu berechnet. Alles vor **Von** bleibt unverändert; alles ab **Bis** bleibt erhalten und wird nur um die Differenz verschoben.",
+        "data": {
+          "start": "Von (inklusive)",
+          "cutoff": "Bis (exklusive)"
         },
-        "sections": {
-          "advanced": {
-            "name": "Optional: Erst ab einem bestimmten Startdatum neu berechnen",
-            "description": "Leer lassen für „ab Beginn“ ({first_source}). Nur ausfüllen, wenn alles vor diesem Datum unverändert bleiben soll.",
-            "data": {
-              "start": "Ab wann neu berechnen (optional)"
-            }
-          }
+        "data_description": {
+          "start": "Ab diesem Zeitpunkt wird neu berechnet. Alles davor bleibt unverändert.",
+          "cutoff": "Alle Stunden vor diesem Zeitpunkt werden neu berechnet. Alles ab diesem Zeitpunkt bleibt erhalten."
         }
       },
       "period": {
         "title": "Preiszeitraum",
-        "description": "Trage den Preis pro kWh (bzw. m³ bei Gas/Wasser) ein, der in diesem Zeitraum galt. Enddatum leer lassen für „bis heute“.\n\n**Erste Verbrauchsdaten:** {first_date}\n**Stichtag:** {cutoff}\n**Noch ohne Preis vor Stichtag:** {missing}\n\nℹ️ Beim Speichern (OK) wird noch **nichts** in der Datenbank geändert. Danach kannst du zuerst eine **Vorschau berechnen** lassen, bevor du die Kosten schreibst.\n\nBisherige Zeiträume:\n{periods}",
+        "description": "Trage den Preis pro kWh (bzw. m³ bei Gas/Wasser) ein, der in diesem Zeitraum galt. Enddatum leer lassen für „bis heute“.\n\n**Erste Verbrauchsdaten:** {first_date}\n**Berechnen bis:** {cutoff}\n**Noch ohne Preis:** {missing}\n\nℹ️ Beim Speichern (OK) wird noch **nichts** in der Datenbank geändert. Danach kannst du zuerst eine **Vorschau berechnen** lassen, bevor du die Kosten schreibst.\n\nBisherige Zeiträume:\n{periods}",
         "data": {
           "start": "Gültig ab",
           "end": "Gültig bis (einschließlich)",
@@ -70,7 +81,7 @@
       },
       "add_period": {
         "title": "Preiszeitraum hinzufügen",
-        "description": "**Erste Verbrauchsdaten:** {first_date}\n**Stichtag:** {cutoff}\n**Noch ohne Preis vor Stichtag:** {missing}\n\nVorhandene Zeiträume:\n{periods}",
+        "description": "**Erste Verbrauchsdaten:** {first_date}\n**Berechnen bis:** {cutoff}\n**Noch ohne Preis:** {missing}\n\nVorhandene Zeiträume:\n{periods}",
         "data": {
           "start": "Gültig ab",
           "end": "Gültig bis (einschließlich)",

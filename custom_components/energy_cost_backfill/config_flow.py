@@ -171,9 +171,9 @@ async def _async_period_context(
     is_de = (hass.config.language or "").lower().startswith("de")
     if no_hours_before_cutoff:
         missing_text = (
-            "Keine (keine Verbrauchsdaten vor Stichtag)"
+            "Keine (keine Verbrauchsdaten vor dem Endzeitpunkt)"
             if is_de
-            else "None (no consumption data before cutoff)"
+            else "None (no consumption data before end time)"
         )
     elif gaps:
         missing_text = ", ".join(
@@ -235,23 +235,43 @@ def _format_dt_local(value: datetime | None) -> str:
 def _cutoff_placeholders(
     hass: HomeAssistant, first_source: datetime | None, first_cost: datetime | None
 ) -> dict[str, str]:
-    """Return description placeholders for the cutoff form."""
+    """Return description placeholders for the mode and cutoff forms."""
     is_de = (hass.config.language or "").lower().startswith("de")
     same_start_note = ""
-    if first_source is not None and first_cost is not None and first_source >= first_cost:
-        same_start_note = (
-            "\n\nℹ️ **Hinweis:** Deine Kostenstatistik beginnt bereits zusammen mit deinen "
-            "Verbrauchsdaten – ein Nachtragen ist nur nötig, wenn du dazwischen falsche "
-            "Preise korrigieren willst."
-            if is_de
-            else "\n\nℹ️ **Note:** Your cost statistic already starts together with your "
-            "consumption data – backfilling is only needed if you want to correct wrong "
-            "prices in between."
-        )
+    mode_hint = ""
+    if first_source is not None and first_cost is not None:
+        if first_source >= first_cost:
+            same_start_note = (
+                "\n\nℹ️ **Hinweis:** Deine Kostenstatistik beginnt bereits zusammen mit deinen "
+                "Verbrauchsdaten – ein Nachtragen ist nur nötig, wenn du dazwischen falsche "
+                "Preise korrigieren willst."
+                if is_de
+                else "\n\nℹ️ **Note:** Your cost statistic already starts together with your "
+                "consumption data – backfilling is only needed if you want to correct wrong "
+                "prices in between."
+            )
+            mode_hint = (
+                "\n\nℹ️ **Empfehlung:** Deine Kostenstatistik beginnt bereits zusammen mit deinen "
+                "Verbrauchsdaten. Wähle **Bestehenden Zeitraum korrigieren**, falls du einen "
+                "falschen Preis überschreiben möchtest."
+                if is_de
+                else "\n\nℹ️ **Recommendation:** Your cost statistic already starts together with "
+                "your consumption data. Choose **Fix existing period** if you want to overwrite a "
+                "wrong price."
+            )
+        else:
+            mode_hint = (
+                "\n\nℹ️ **Empfehlung:** Zwischen deinen ersten Verbrauchsdaten und deinem ersten "
+                "Kostenwert fehlen noch Kosten. Wähle **Fehlende Kosten nachtragen**."
+                if is_de
+                else "\n\nℹ️ **Recommendation:** Costs are missing between your first consumption "
+                "data and your first cost value. Choose **Backfill missing costs**."
+            )
     return {
         "first_source": _format_dt_local(first_source),
         "detected": _format_dt_local(first_cost),
         "same_start_note": same_start_note,
+        "mode_hint": mode_hint,
     }
 
 
@@ -339,7 +359,7 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="already_configured")
             else:
                 self._data.update(user_input)
-                return await self.async_step_cutoff()
+                return await self.async_step_mode()
 
         source_options = await _async_statistic_options(self.hass, source=True)
         cost_options = await _async_statistic_options(self.hass, source=False)
@@ -370,21 +390,54 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_cutoff(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Choose the period (optional start, required cutoff) to recalculate."""
+    async def async_step_mode(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Ask whether the user wants to backfill missing history or fix an existing period."""
+        first_source = await async_find_first_hour(self.hass, self._data[CONF_SOURCE_STATISTIC])
+        first_cost = await async_find_first_hour(self.hass, self._data[CONF_COST_STATISTIC])
+        return self.async_show_menu(
+            step_id="mode",
+            menu_options=["backfill", "fix"],
+            description_placeholders=_cutoff_placeholders(self.hass, first_source, first_cost),
+        )
+
+    async def async_step_backfill(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Backfill missing costs from the very beginning up to a cutoff."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            raw_start = (user_input.get("advanced") or {}).get(CONF_START) or user_input.get(
-                CONF_START
-            )
-            start: str | None = None
-            if raw_start:
-                start = _parse_cutoff(raw_start)
-                if start is None:
-                    errors[CONF_START] = "invalid_date"
             if (cutoff := _parse_cutoff(user_input[CONF_CUTOFF])) is None:
                 errors[CONF_CUTOFF] = "invalid_date"
-            if not errors and start is not None and start >= cutoff:
+            if not errors:
+                self._data[CONF_START] = None
+                self._data[CONF_CUTOFF] = cutoff
+                return await self.async_step_period()
+
+        first_source = await async_find_first_hour(self.hass, self._data[CONF_SOURCE_STATISTIC])
+        first_cost = await async_find_first_hour(self.hass, self._data[CONF_COST_STATISTIC])
+        default = _cutoff_default(first_cost.isoformat()) if first_cost else None
+        schema = vol.Schema({vol.Required(CONF_CUTOFF): selector.DateTimeSelector()})
+        return self.async_show_form(
+            step_id="backfill",
+            data_schema=self.add_suggested_values_to_schema(
+                schema,
+                user_input if user_input is not None else ({CONF_CUTOFF: default} if default else {}),
+            ),
+            errors=errors,
+            description_placeholders=_cutoff_placeholders(self.hass, first_source, first_cost),
+        )
+
+    async def async_step_fix(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Fix an existing period with explicit From and Until timestamps."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            start = _parse_cutoff(user_input[CONF_START])
+            if start is None:
+                errors[CONF_START] = "invalid_date"
+            cutoff = _parse_cutoff(user_input[CONF_CUTOFF])
+            if cutoff is None:
+                errors[CONF_CUTOFF] = "invalid_date"
+            if not errors and start is not None and cutoff is not None and start >= cutoff:
                 errors["base"] = "start_after_cutoff"
             if not errors:
                 self._data[CONF_START] = start
@@ -393,22 +446,15 @@ class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
 
         first_source = await async_find_first_hour(self.hass, self._data[CONF_SOURCE_STATISTIC])
         first_cost = await async_find_first_hour(self.hass, self._data[CONF_COST_STATISTIC])
-        default = _cutoff_default(first_cost.isoformat()) if first_cost else None
         schema = vol.Schema(
             {
+                vol.Required(CONF_START): selector.DateTimeSelector(),
                 vol.Required(CONF_CUTOFF): selector.DateTimeSelector(),
-                vol.Optional("advanced"): section(
-                    vol.Schema({vol.Optional(CONF_START): selector.DateTimeSelector()}),
-                    {"collapsed": True},
-                ),
             }
         )
         return self.async_show_form(
-            step_id="cutoff",
-            data_schema=self.add_suggested_values_to_schema(
-                schema,
-                user_input if user_input is not None else ({CONF_CUTOFF: default} if default else {}),
-            ),
+            step_id="fix",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input or {}),
             errors=errors,
             description_placeholders=_cutoff_placeholders(self.hass, first_source, first_cost),
         )
