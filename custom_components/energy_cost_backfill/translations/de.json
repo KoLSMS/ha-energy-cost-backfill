@@ -121,7 +121,7 @@
       },
       "cutoff": {
         "title": "Start / Stichtag ändern",
-        "description": "Standardmäßig werden beim Klick auf **Kosten nachtragen** alle Kosten **ab dem ersten Verbrauchswert** ({first_source}) bis zum **Stichtag** neu berechnet. Alles ab dem **Stichtag** bleibt erhalten und wird nur um die Differenz verschoben.{same_start_note}",
+        "description": "Standardmäßig werden beim Klick auf **Kosten schreiben** alle Kosten **ab dem ersten Verbrauchswert** ({first_source}) bis zum **Stichtag** neu berechnet. Alles ab dem **Stichtag** bleibt erhalten und wird nur um die Differenz verschoben.{same_start_note}",
         "data": {
           "cutoff": "Bis wann neu berechnen (Stichtag)",
           "back": "Zurück zum Menü (ohne Änderung)"
@@ -152,7 +152,7 @@
   "entity": {
     "button": {
       "preview": { "name": "Vorschau berechnen" },
-      "execute": { "name": "Kosten nachtragen" }
+      "execute": { "name": "Kosten schreiben" }
     },
     "sensor": {
       "calculated_cost": { "name": "Berechnete historische Kosten" },
@@ -162,7 +162,7 @@
   },
   "services": {
     "run": {
-      "name": "Kosten nachtragen",
+      "name": "Kosten schreiben",
       "description": "Berechnet die historischen Kosten und schreibt sie in die Kostenstatistik.",
       "fields": {
         "config_entry_id": {

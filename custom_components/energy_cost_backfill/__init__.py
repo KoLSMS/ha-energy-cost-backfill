@@ -147,11 +147,11 @@ class BackfillManager:
             if result.dry_run:
                 if result.hours_without_price:
                     lines.append(
-                        "\nEs wurde **nichts** geschrieben. **Kosten nachtragen** ist gesperrt, bis alle Stunden vor dem Stichtag durch einen Preiszeitraum abgedeckt sind."
+                        "\nEs wurde **nichts** geschrieben. **Kosten schreiben** ist gesperrt, bis alle Stunden vor dem Endzeitpunkt durch einen Preiszeitraum abgedeckt sind."
                     )
                 else:
                     lines.append(
-                        "\nEs wurde **nichts** geschrieben. Zum Übernehmen „Kosten nachtragen“ drücken."
+                        "\nEs wurde **nichts** geschrieben. Zum Übernehmen „Kosten schreiben“ drücken."
                     )
         else:
             title = (
