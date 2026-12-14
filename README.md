@@ -52,6 +52,8 @@ This integration solves two common problems in the Home Assistant Energy Dashboa
 > [!IMPORTANT]
 > **Not for dynamic tariffs**
 > This integration is designed exclusively for **fixed prices per date range** (one price per kWh/m³ for each configured period). It is **not** suitable for dynamic or spot-market tariffs (such as Tibber, aWATTar, Nord Pool, or Octopus Agile) where prices change every hour or 15 minutes.
+>
+> *Switched from a fixed tariff to a dynamic tariff later?* You **can** still backfill or fix the earlier fixed-price period by setting the end timestamp (`Recalculate until`) to the exact time your dynamic tariff started — all dynamic cost entries from that point onwards are preserved and shifted seamlessly.
 
 ## How it works
 
@@ -83,7 +85,7 @@ Copy `custom_components/energy_cost_backfill` to `/config/custom_components/` an
 
 1. **Source:** your electricity, gas, or water statistic (grid consumption, return to grid, gas, water, … — volume units like liters are automatically converted to m³).
 2. **Target:** the cost statistic created by the energy dashboard (`…_cost` or `…_compensation`).
-3. **Start & Cutoff:** choose the time range to recalculate. Leave **Start** empty to start from the very beginning of your energy data, or set a start date/time to keep everything before it untouched. Everything from **Cutoff** onwards is kept and only shifted by the difference.
+3. **Mode & time range:** Choose **Backfill missing costs** (from your very first consumption data up to the detected first cost entry) or **Fix existing period** (explicit **From** and **Until** timestamps). Everything before **From** stays untouched, and everything from **Until** onwards is kept and only shifted by the difference.
 4. **Price periods:** price per kWh/m³ with "valid from" and an optional "valid until".
 
 Create one entry per energy source (e.g. consumption *and* return to grid). You can adjust price periods and the cutoff anytime via **Configure**.
@@ -107,8 +109,9 @@ There is also the action `energy_cost_backfill.run` (with `dry_run: true/false` 
 
 ## Limitations
 
-- **No dynamic / hourly spot tariffs:** only fixed prices per date period are supported.
-- **No base fees:** fixed monthly base fees are not included, matching the Energy Dashboard itself.
+- **No dynamic / hourly spot tariffs:** only fixed prices per date period are supported (though an earlier fixed-price phase before switching to a dynamic tariff can still be recalculated).
+- **No base fees:** fixed monthly base fees are not included here — if you also want to track monthly base fees in the Energy Dashboard, check out [Energy Base Fee](https://github.com/KoLSMS/ha-energy-base-fee).
+- **No built-in undo:** changes are written directly to recorder statistics, so always create a backup first and verify with **Calculate preview**.
 - **First hour:** the very first hour of the source statistic is counted as zero consumption.
 
 ## Support
