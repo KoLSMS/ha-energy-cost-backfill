@@ -132,9 +132,16 @@ class BackfillManager:
                 f"**Stunden:** {result.hours}",
                 f"**Energie:** {result.energy:.2f}",
                 f"**Kosten:** {result.cost:.2f} {unit}",
-                f"**Bisheriger Wert vor Stichtag:** {result.previous_sum_before_cutoff:.2f} {unit}",
+                f"**Bisheriger Wert vor Endzeitpunkt:** {result.previous_sum_before_cutoff:.2f} {unit}",
                 f"**Korrektur späterer Werte:** {result.adjustment:+.2f} {unit}",
             ]
+            if result.period_breakdown:
+                lines.append("**Aufschlüsselung nach Zeitraum:**")
+                for b in result.period_breakdown:
+                    tariff = f" ({b['tariff']})" if b.get("tariff") else ""
+                    lines.append(
+                        f"- {b['period']}{tariff}: {b['energy']:.2f} × {b['price']} = **{b['cost']:.2f} {unit}**"
+                    )
             if result.hours_without_price:
                 lines.append(
                     f"⚠️ **{result.hours_without_price} Stunden ohne Preis** "
@@ -169,6 +176,13 @@ class BackfillManager:
                 f"**Previous value before cutoff:** {result.previous_sum_before_cutoff:.2f} {unit}",
                 f"**Adjustment of later values:** {result.adjustment:+.2f} {unit}",
             ]
+            if result.period_breakdown:
+                lines.append("**Breakdown by period:**")
+                for b in result.period_breakdown:
+                    tariff = f" ({b['tariff']})" if b.get("tariff") else ""
+                    lines.append(
+                        f"- {b['period']}{tariff}: {b['energy']:.2f} × {b['price']} = **{b['cost']:.2f} {unit}**"
+                    )
             if result.hours_without_price:
                 lines.append(
                     f"⚠️ **{result.hours_without_price} hours without a price** "

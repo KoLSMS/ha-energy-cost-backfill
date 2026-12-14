@@ -23,6 +23,9 @@ from .const import (
     CONF_CUTOFF,
     CONF_EDIT,
     CONF_PERIOD_END,
+    CONF_PERIOD_OFF_PEAK_END,
+    CONF_PERIOD_OFF_PEAK_PRICE,
+    CONF_PERIOD_OFF_PEAK_START,
     CONF_PERIOD_PRICE,
     CONF_PERIOD_START,
     CONF_PERIODS,
@@ -282,7 +285,10 @@ def _cutoff_placeholders(
 
 
 def _period_schema(
-    *, include_add_another: bool = False, include_back: bool = False
+    *,
+    include_add_another: bool = False,
+    include_back: bool = False,
+    off_peak_collapsed: bool = True,
 ) -> vol.Schema:
     req = vol.Optional if include_back else vol.Required
     fields: dict[Any, Any] = {
@@ -292,6 +298,20 @@ def _period_schema(
             selector.NumberSelectorConfig(
                 min=-10, max=10, step="any", mode=selector.NumberSelectorMode.BOX
             )
+        ),
+        vol.Optional("off_peak"): section(
+            vol.Schema(
+                {
+                    vol.Optional(CONF_PERIOD_OFF_PEAK_PRICE): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=-10, max=10, step="any", mode=selector.NumberSelectorMode.BOX
+                        )
+                    ),
+                    vol.Optional(CONF_PERIOD_OFF_PEAK_START): selector.TimeSelector(),
+                    vol.Optional(CONF_PERIOD_OFF_PEAK_END): selector.TimeSelector(),
+                }
+            ),
+            {"collapsed": off_peak_collapsed},
         ),
     }
     if include_add_another:
@@ -307,11 +327,27 @@ def _validate_period(
     """Return (stored period, error key)."""
     if not user_input.get(CONF_PERIOD_START) or user_input.get(CONF_PERIOD_PRICE) is None:
         return None, "missing_fields"
-    period_dict = {
+    period_dict: dict[str, Any] = {
         CONF_PERIOD_START: user_input[CONF_PERIOD_START],
         CONF_PERIOD_END: user_input.get(CONF_PERIOD_END) or None,
         CONF_PERIOD_PRICE: float(user_input[CONF_PERIOD_PRICE]),
     }
+
+    off_peak = user_input.get("off_peak") or {}
+    op_price = off_peak.get(CONF_PERIOD_OFF_PEAK_PRICE)
+    op_start = off_peak.get(CONF_PERIOD_OFF_PEAK_START)
+    op_end = off_peak.get(CONF_PERIOD_OFF_PEAK_END)
+    if op_price is not None or op_start or op_end:
+        if op_price is None or not op_start or not op_end:
+            return None, "missing_off_peak_fields"
+        op_start_hhmm = str(op_start)[:5]
+        op_end_hhmm = str(op_end)[:5]
+        if int(op_start_hhmm[:2]) == int(op_end_hhmm[:2]):
+            return None, "invalid_off_peak_window"
+        period_dict[CONF_PERIOD_OFF_PEAK_PRICE] = float(op_price)
+        period_dict[CONF_PERIOD_OFF_PEAK_START] = op_start_hhmm
+        period_dict[CONF_PERIOD_OFF_PEAK_END] = op_end_hhmm
+
     try:
         period = PricePeriod.from_dict(period_dict)
     except ValueError:
@@ -334,7 +370,13 @@ def _period_label(period: dict[str, Any]) -> str:
         if period.get(CONF_PERIOD_END)
         else "…"
     )
-    return f"{start} – {end}: {period[CONF_PERIOD_PRICE]}"
+    base = f"{start} – {end}: {period[CONF_PERIOD_PRICE]}"
+    if period.get(CONF_PERIOD_OFF_PEAK_PRICE) is not None:
+        base += (
+            f" (NT {period[CONF_PERIOD_OFF_PEAK_START]}–"
+            f"{period[CONF_PERIOD_OFF_PEAK_END]}: {period[CONF_PERIOD_OFF_PEAK_PRICE]})"
+        )
+    return base
 
 
 class EnergyCostBackfillConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -567,11 +609,16 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
 
     def _summary(self) -> dict[str, str]:
         assert self._periods is not None
+        is_de = (self.hass.config.language or "").lower().startswith("de")
+        start_dt = dt_util.parse_datetime(self._start) if self._start else None
+        cutoff_dt = dt_util.parse_datetime(self._cutoff) if self._cutoff else None
         return {
+            "source": self.config_entry.data[CONF_SOURCE_STATISTIC],
+            "target": self.config_entry.data[CONF_COST_STATISTIC],
             "periods": "\n".join(f"- {_period_label(p)}" for p in _sorted_periods(self._periods))
             or "-",
-            "start": _cutoff_default(self._start) or "-",
-            "cutoff": _cutoff_default(self._cutoff) or "-",
+            "start": _format_dt_local(start_dt) if start_dt else ("Beginn" if is_de else "Beginning"),
+            "cutoff": _format_dt_local(cutoff_dt),
         }
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -681,6 +728,7 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
                 return await self.async_step_init()
 
         current = sorted_periods[self._edit_index]
+        has_off_peak = current.get(CONF_PERIOD_OFF_PEAK_PRICE) is not None
         suggested: dict[str, Any]
         if user_input is not None:
             suggested = user_input
@@ -691,11 +739,17 @@ class EnergyCostBackfillOptionsFlow(OptionsFlow):
             }
             if current.get(CONF_PERIOD_END):
                 suggested[CONF_PERIOD_END] = current[CONF_PERIOD_END]
+            if has_off_peak:
+                suggested["off_peak"] = {
+                    CONF_PERIOD_OFF_PEAK_PRICE: current[CONF_PERIOD_OFF_PEAK_PRICE],
+                    CONF_PERIOD_OFF_PEAK_START: current[CONF_PERIOD_OFF_PEAK_START],
+                    CONF_PERIOD_OFF_PEAK_END: current[CONF_PERIOD_OFF_PEAK_END],
+                }
 
         return self.async_show_form(
             step_id="edit_period_item",
             data_schema=self.add_suggested_values_to_schema(
-                _period_schema(include_back=True), suggested
+                _period_schema(include_back=True, off_peak_collapsed=not has_off_peak), suggested
             ),
             errors=errors,
             description_placeholders={"current": _period_label(current)},

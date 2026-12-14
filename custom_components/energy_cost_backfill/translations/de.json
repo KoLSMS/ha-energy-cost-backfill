@@ -55,6 +55,17 @@
         },
         "data_description": {
           "add_another": "Mit OK wird noch nichts in der Datenbank geändert. Danach kannst du zuerst „Vorschau berechnen“ ausführen, bevor Kosten geschrieben werden."
+        },
+        "sections": {
+          "off_peak": {
+            "name": "Optional: Zweiter Tarif nach Uhrzeit (HT/NT)",
+            "description": "Leer lassen für einen einheitlichen 24h-Preis. Falls ausgefüllt, gilt der Niedertarif (NT) täglich im angegebenen Zeitfenster.",
+            "data": {
+              "off_peak_price": "Niedertarif-Preis (NT) pro Einheit",
+              "off_peak_start": "NT-Beginn (Uhrzeit)",
+              "off_peak_end": "NT-Ende (Uhrzeit)"
+            }
+          }
         }
       }
     },
@@ -65,7 +76,9 @@
       "end_before_start": "Das Enddatum liegt vor dem Startdatum.",
       "overlap": "Der Zeitraum überschneidet sich mit einem vorhandenen Zeitraum.",
       "start_after_cutoff": "Der Start muss vor dem Stichtag liegen.",
-      "missing_fields": "Bitte Startdatum und Preis ausfüllen (oder „Zurück zum vorherigen Schritt“ aktivieren)."
+      "missing_fields": "Bitte Startdatum und Preis ausfüllen (oder „Zurück zum vorherigen Schritt“ aktivieren).",
+      "missing_off_peak_fields": "Bitte alle drei NT-Felder ausfüllen (Preis, Beginn, Ende) oder alle leer lassen.",
+      "invalid_off_peak_window": "NT-Beginn und NT-Ende dürfen nicht in derselben Stunde liegen."
     },
     "abort": {
       "already_configured": "Diese Kostenstatistik ist bereits eingerichtet.",
@@ -76,7 +89,7 @@
     "step": {
       "init": {
         "title": "Einstellungen",
-        "description": "Start: **{start}**\nStichtag: **{cutoff}**\n\nPreiszeiträume:\n{periods}",
+        "description": "**Quelle:** `{source}`\n**Ziel:** `{target}`\n\n**Berechnen ab:** {start}\n**Berechnen bis:** {cutoff}\n\n**Preiszeiträume:**\n{periods}",
         "menu_options": {
           "add_period": "Preiszeitraum hinzufügen",
           "edit_period": "Preiszeitraum bearbeiten",
@@ -93,6 +106,17 @@
           "end": "Gültig bis (einschließlich)",
           "price": "Preis pro Einheit",
           "back": "Zurück zum Menü (ohne Änderung)"
+        },
+        "sections": {
+          "off_peak": {
+            "name": "Optional: Zweiter Tarif nach Uhrzeit (HT/NT)",
+            "description": "Leer lassen für einen einheitlichen 24h-Preis. Falls ausgefüllt, gilt der Niedertarif (NT) täglich im angegebenen Zeitfenster.",
+            "data": {
+              "off_peak_price": "Niedertarif-Preis (NT) pro Einheit",
+              "off_peak_start": "NT-Beginn (Uhrzeit)",
+              "off_peak_end": "NT-Ende (Uhrzeit)"
+            }
+          }
         }
       },
       "edit_period": {
@@ -110,6 +134,17 @@
           "end": "Gültig bis (einschließlich)",
           "price": "Preis pro Einheit",
           "back": "Zurück zum Menü (ohne Änderung)"
+        },
+        "sections": {
+          "off_peak": {
+            "name": "Optional: Zweiter Tarif nach Uhrzeit (HT/NT)",
+            "description": "Leer lassen für einen einheitlichen 24h-Preis. Falls ausgefüllt, gilt der Niedertarif (NT) täglich im angegebenen Zeitfenster.",
+            "data": {
+              "off_peak_price": "Niedertarif-Preis (NT) pro Einheit",
+              "off_peak_start": "NT-Beginn (Uhrzeit)",
+              "off_peak_end": "NT-Ende (Uhrzeit)"
+            }
+          }
         }
       },
       "remove_period": {
@@ -146,7 +181,9 @@
       "end_before_start": "Das Enddatum liegt vor dem Startdatum.",
       "overlap": "Der Zeitraum überschneidet sich mit einem vorhandenen Zeitraum.",
       "start_after_cutoff": "Der Start muss vor dem Stichtag liegen.",
-      "missing_fields": "Bitte Startdatum und Preis ausfüllen (oder „Zurück zum Menü“ aktivieren)."
+      "missing_fields": "Bitte Startdatum und Preis ausfüllen (oder „Zurück zum Menü“ aktivieren).",
+      "missing_off_peak_fields": "Bitte alle drei NT-Felder ausfüllen (Preis, Beginn, Ende) oder alle leer lassen.",
+      "invalid_off_peak_window": "NT-Beginn und NT-Ende dürfen nicht in derselben Stunde liegen."
     }
   },
   "entity": {

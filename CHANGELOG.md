@@ -2,6 +2,14 @@
 
 All notable changes to **Energy Cost Backfill & Fix** are documented in this file.
 
+## [1.4.0] - 2026-12-14
+
+### Added
+- Optional time-of-day **HT/NT (off-peak)** tariff support per price period (`off_peak_price`, `off_peak_start`, `off_peak_end`).
+- **Per-period breakdown** in preview/write notifications (`period_breakdown` attribute and formatted lines).
+- **Monthly cost breakdown** (`monthly_breakdown`) in the `calculated_historic_costs` sensor attributes.
+- Display of **Source** and **Target** statistics directly in the integration's settings menu.
+
 ## [1.3.5] - 2026-12-01
 
 ### Changed

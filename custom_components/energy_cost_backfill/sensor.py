@@ -14,7 +14,16 @@ from homeassistant.util import dt as dt_util
 
 from . import BackfillConfigEntry, BackfillManager
 from .button import device_info
-from .const import CONF_PERIOD_END, CONF_PERIOD_PRICE, CONF_PERIOD_START, CONF_PERIODS, signal_result_updated
+from .const import (
+    CONF_PERIOD_END,
+    CONF_PERIOD_OFF_PEAK_END,
+    CONF_PERIOD_OFF_PEAK_PRICE,
+    CONF_PERIOD_OFF_PEAK_START,
+    CONF_PERIOD_PRICE,
+    CONF_PERIOD_START,
+    CONF_PERIODS,
+    signal_result_updated,
+)
 
 MAX_STATE_LENGTH = 255
 
@@ -177,7 +186,13 @@ class BackfillPricesSensor(SensorEntity):
                 if p.get(CONF_PERIOD_END)
                 else "…"
             )
-            parts.append(f"{start}–{end}: {p[CONF_PERIOD_PRICE]}")
+            item = f"{start}–{end}: {p[CONF_PERIOD_PRICE]}"
+            if p.get(CONF_PERIOD_OFF_PEAK_PRICE) is not None:
+                item += (
+                    f" (NT {p[CONF_PERIOD_OFF_PEAK_START]}–"
+                    f"{p[CONF_PERIOD_OFF_PEAK_END]}: {p[CONF_PERIOD_OFF_PEAK_PRICE]})"
+                )
+            parts.append(item)
         return _truncate_state(" | ".join(parts))
 
     @property

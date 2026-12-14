@@ -23,8 +23,9 @@ adjustment becomes ``0`` (or the difference, if prices were changed).
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from functools import partial
 import logging
@@ -42,7 +43,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_PERIOD_END, CONF_PERIOD_PRICE, CONF_PERIOD_START
+from .const import (
+    CONF_PERIOD_END,
+    CONF_PERIOD_OFF_PEAK_END,
+    CONF_PERIOD_OFF_PEAK_PRICE,
+    CONF_PERIOD_OFF_PEAK_START,
+    CONF_PERIOD_PRICE,
+    CONF_PERIOD_START,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -62,27 +70,67 @@ class BackfillError(HomeAssistantError):
     """Raised when the backfill cannot be performed."""
 
 
+def _parse_hour_minute(value: str) -> int:
+    """Return the hour [0..23] from 'HH:MM' or 'HH:MM:SS'."""
+    return int(value.split(":", maxsplit=1)[0])
+
+
 @dataclass(frozen=True, slots=True)
 class PricePeriod:
-    """A price that was valid between two dates (both inclusive)."""
+    """A price that was valid between two dates (both inclusive), with optional HT/NT."""
 
     start: date
     end: date | None
     price: float
+    off_peak_price: float | None = None
+    off_peak_start: str | None = None
+    off_peak_end: str | None = None
 
     def covers(self, day: date) -> bool:
         """Return True if the period covers the given local day."""
         return self.start <= day and (self.end is None or day <= self.end)
 
+    def is_off_peak(self, local_hour: int) -> bool:
+        """Return True if local_hour falls into the configured off-peak (NT) window."""
+        if (
+            self.off_peak_price is None
+            or not self.off_peak_start
+            or not self.off_peak_end
+        ):
+            return False
+        start_h = _parse_hour_minute(self.off_peak_start)
+        end_h = _parse_hour_minute(self.off_peak_end)
+        if start_h == end_h:
+            return False
+        if start_h < end_h:
+            return start_h <= local_hour < end_h
+        return local_hour >= start_h or local_hour < end_h
+
+    def price_for_hour(self, local_dt: datetime) -> tuple[float, bool]:
+        """Return (effective_price, is_off_peak) for a local datetime."""
+        if self.is_off_peak(local_dt.hour):
+            assert self.off_peak_price is not None
+            return self.off_peak_price, True
+        return self.price, False
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> PricePeriod:
         """Create from stored config entry data."""
         end = data.get(CONF_PERIOD_END)
+        off_peak_price = data.get(CONF_PERIOD_OFF_PEAK_PRICE)
         return cls(
             start=date.fromisoformat(data[CONF_PERIOD_START]),
             end=date.fromisoformat(end) if end else None,
             price=float(data[CONF_PERIOD_PRICE]),
+            off_peak_price=float(off_peak_price) if off_peak_price is not None else None,
+            off_peak_start=data.get(CONF_PERIOD_OFF_PEAK_START) or None,
+            off_peak_end=data.get(CONF_PERIOD_OFF_PEAK_END) or None,
         )
+
+    def label(self) -> str:
+        """Return a human-readable date range label."""
+        end_str = self.end.strftime("%d.%m.%Y") if self.end else "…"
+        return f"{self.start.strftime('%d.%m.%Y')}–{end_str}"
 
     def overlaps(self, other: PricePeriod) -> bool:
         """Return True if both periods share at least one day."""
@@ -113,6 +161,8 @@ class BackfillResult:
     adjustment: float = 0.0
     neutralised_rows: int = 0
     rows_after_cutoff: bool = False
+    period_breakdown: list[dict[str, Any]] = field(default_factory=list)
+    monthly_breakdown: dict[str, float] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON serialisable representation."""
@@ -135,6 +185,8 @@ class BackfillResult:
             "adjustment": round(self.adjustment, 2),
             "neutralised_rows": self.neutralised_rows,
             "rows_after_cutoff": self.rows_after_cutoff,
+            "period_breakdown": self.period_breakdown,
+            "monthly_breakdown": self.monthly_breakdown,
         }
 
 
@@ -201,11 +253,15 @@ async def async_find_first_hour(hass: HomeAssistant, statistic_id: str) -> datet
     return hourly[0][0] if hourly else month_start
 
 
-def _price_for(day: date, periods: Iterable[PricePeriod]) -> float | None:
+def _price_for(
+    local_dt: datetime, periods: Iterable[PricePeriod]
+) -> tuple[PricePeriod | None, float | None, bool]:
+    day = local_dt.date()
     for period in periods:
         if period.covers(day):
-            return period.price
-    return None
+            price, is_off_peak = period.price_for_hour(local_dt)
+            return period, price, is_off_peak
+    return None, None, False
 
 
 async def async_backfill(
@@ -266,6 +322,8 @@ async def async_backfill(
     cumulative = initial_cost_sum
     # start -> cumulative cost after this hour
     new_sums: dict[datetime, float] = {}
+    period_stats: dict[tuple[date, date | None, bool, float], dict[str, Any]] = {}
+    monthly_costs: dict[str, float] = defaultdict(float)
     for row_start, value in source_rows:
         if row_start >= cutoff:
             break
@@ -273,12 +331,33 @@ async def async_backfill(
         delta = 0.0 if previous_sum is None else value - previous_sum
         previous_sum = value
 
-        price = _price_for(dt_util.as_local(row_start).date(), periods)
-        if price is None:
+        local_dt = dt_util.as_local(row_start)
+        matched_period, price, is_off_peak = _price_for(local_dt, periods)
+        if price is None or matched_period is None:
             result.hours_without_price += 1
             result.energy_without_price += delta
         else:
-            cumulative += delta * price
+            hour_cost = delta * price
+            cumulative += hour_cost
+            monthly_costs[local_dt.strftime("%Y-%m")] += hour_cost
+            key = (matched_period.start, matched_period.end, is_off_peak, price)
+            bucket = period_stats.get(key)
+            if bucket is None:
+                has_off_peak = matched_period.off_peak_price is not None
+                tariff = ("NT" if is_off_peak else "HT") if has_off_peak else None
+                bucket = {
+                    "_sort": (matched_period.start, 1 if is_off_peak else 0),
+                    "period": matched_period.label(),
+                    "tariff": tariff,
+                    "price": price,
+                    "energy": 0.0,
+                    "cost": 0.0,
+                    "hours": 0,
+                }
+                period_stats[key] = bucket
+            bucket["energy"] += delta
+            bucket["cost"] += hour_cost
+            bucket["hours"] += 1
 
         result.hours += 1
         result.energy += delta
@@ -287,6 +366,20 @@ async def async_backfill(
     result.first_hour = source_rows[0][0]
     result.last_hour = max(new_sums) if new_sums else None
     result.cost = cumulative - initial_cost_sum
+    result.period_breakdown = [
+        {
+            "period": b["period"],
+            **({"tariff": b["tariff"]} if b["tariff"] is not None else {}),
+            "price": b["price"],
+            "energy": round(b["energy"], 3),
+            "cost": round(b["cost"], 2),
+            "hours": b["hours"],
+        }
+        for b in sorted(period_stats.values(), key=lambda item: item["_sort"])
+    ]
+    result.monthly_breakdown = {
+        month: round(cost, 2) for month, cost in sorted(monthly_costs.items())
+    }
 
     # --- 3. Existing cost rows in [query_start, cutoff) ----------------------
     existing_in_window = await _async_sums(hass, cost_statistic, query_start, cutoff)
