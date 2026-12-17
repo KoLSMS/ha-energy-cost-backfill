@@ -111,7 +111,7 @@ There is also the action `energy_cost_backfill.run` (with `dry_run: true/false` 
 ## Limitations
 
 - **No dynamic / hourly spot tariffs:** only fixed prices per date period are supported (though an earlier fixed-price phase before switching to a dynamic tariff can still be recalculated).
-- **No base fees:** fixed monthly base fees are not included here — if you also want to track monthly base fees in the Energy Dashboard, check out [Energy Base Fee](https://github.com/KoLSMS/ha-energy-base-fee).
+- **No base fees:** fixed base fees are not included here — if you also want to track & backfill daily, monthly, or yearly fixed base fees in the Energy Dashboard, check out the companion integration [Energy Base Fee](https://github.com/KoLSMS/ha-energy-base-fee) (available in the official HACS default catalog).
 - **No built-in undo:** changes are written directly to recorder statistics, so always create a backup first and verify with **Calculate preview**.
 - **First hour:** the very first hour of the source statistic is counted as zero consumption.
 
