@@ -5,7 +5,7 @@ All notable changes to **Energy Cost Backfill & Fix** are documented in this fil
 ## [1.4.1] - 2026-12-15
 
 ### Added
-- Enabled `zip_release` (`energy_cost_backfill.zip`) in `hacs.json` and added `.github/workflows/release.yml` to attach a release zip asset automatically so Marketplace/HACS downloads are counted.
+- Enabled `zip_release` (`energy_cost_backfill.zip`) in `hacs.json` and added `.github/workflows/release.yml` to attach a release zip asset automatically so Marketplace downloads are counted.
 - Added GitHub Downloads badge to `README.md`.
 
 ## [1.4.0] - 2026-12-14
