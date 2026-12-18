@@ -2,6 +2,11 @@
 
 All notable changes to **Energy Cost Backfill & Fix** are documented in this file.
 
+## [1.4.2] - 2026-12-18
+
+### Security
+- Restricted the `energy_cost_backfill.run` action to administrators via `async_register_admin_service`.
+
 ## [1.4.1] - 2026-12-15
 
 ### Added

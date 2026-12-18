@@ -106,7 +106,7 @@ Create one entry per energy source (e.g. consumption *and* return to grid). You 
 | `sensor.…_recalculate_from` | Diagnostic start timestamp (`Beginning` or custom start). |
 | `sensor.…_recalculate_until` | Diagnostic end timestamp (`cutoff`). |
 
-There is also the action `energy_cost_backfill.run` (with `dry_run: true/false` and response data).
+There is also the admin-only action `energy_cost_backfill.run` (with `dry_run: true/false` and response data).
 
 > [!CAUTION]
 > This integration modifies long-term statistics in the recorder database. **Create a backup first** and check the preview.
