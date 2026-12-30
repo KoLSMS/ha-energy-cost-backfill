@@ -23,8 +23,8 @@ def _fake_hass(states: dict[str, str] | None = None) -> SimpleNamespace:
     return SimpleNamespace(states=_FakeStates(states))
 
 
-def test_v1_grid_import_and_export() -> None:
-    """Verify legacy v1 schema with flow_from and flow_to."""
+def test_v1_nested_grid_import_and_export() -> None:
+    """Verify legacy nested v1 schema with flow_from and flow_to."""
     data = {
         "energy_sources": [
             {
@@ -40,8 +40,13 @@ def test_v1_grid_import_and_export() -> None:
                     {
                         "stat_energy_to": "sensor.grid_out",
                         "stat_compensation": "sensor.grid_out_comp",
-                        "entity_energy_price_export": "input_number.feed_in_price",
-                    }
+                        "entity_energy_price": "input_number.feed_in_price",
+                    },
+                    {
+                        "stat_energy_to": "sensor.grid_out2",
+                        "stat_compensation": "sensor.grid_out2_comp",
+                        "number_energy_price": 0.085,
+                    },
                 ],
             },
             {
@@ -61,10 +66,41 @@ def test_v1_grid_import_and_export() -> None:
         _extract_energy_dashboard_price(hass, data, "sensor.grid_out", "sensor.grid_out_comp")
         == 0.082
     )
+    assert (
+        _extract_energy_dashboard_price(hass, data, "sensor.grid_out2", "sensor.grid_out2_comp")
+        == 0.085
+    )
     # Battery must not match
     assert (
         _extract_energy_dashboard_price(hass, data, "sensor.bat_discharge", "sensor.bat_cost")
         == DEFAULT_PRICE_FALLBACK
+    )
+
+
+def test_v1_flat_grid_import_and_export() -> None:
+    """Verify flat v1 grid schema (e.g. HA 2026.12) without flow_from/flow_to."""
+    data = {
+        "energy_sources": [
+            {
+                "type": "grid",
+                "stat_energy_from": "sensor.flat_in",
+                "stat_cost": "sensor.flat_in_cost",
+                "number_energy_price": 0.295,
+                "stat_energy_to": "sensor.flat_out",
+                "stat_compensation": "sensor.flat_out_comp",
+                "entity_energy_price_export": "input_number.flat_export_price",
+            }
+        ]
+    }
+    hass = _fake_hass({"input_number.flat_export_price": "0.079"})
+
+    assert (
+        _extract_energy_dashboard_price(hass, data, "sensor.flat_in", "sensor.flat_in_cost")
+        == 0.295
+    )
+    assert (
+        _extract_energy_dashboard_price(hass, data, "sensor.flat_out", "sensor.flat_out_comp")
+        == 0.079
     )
 
 

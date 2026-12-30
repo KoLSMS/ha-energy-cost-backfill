@@ -80,6 +80,7 @@ def _iter_energy_price_items(data: dict[str, Any] | None) -> list[dict[str, Any]
     for source in data.get("energy_sources") or []:
         source_type = source.get("type")
         if source_type == "grid":
+            items.append(source)
             items.extend(source.get("flow_from") or [])
             items.extend(source.get("flow_to") or [])
         elif source_type in ("gas", "water"):
@@ -106,17 +107,27 @@ def _extract_energy_dashboard_price(
         if not (is_export or is_import):
             continue
 
-        number_key = "number_energy_price_export" if is_export else "number_energy_price"
-        entity_key = "entity_energy_price_export" if is_export else "entity_energy_price"
+        number_keys = (
+            ("number_energy_price_export", "number_energy_price")
+            if is_export
+            else ("number_energy_price",)
+        )
+        entity_keys = (
+            ("entity_energy_price_export", "entity_energy_price")
+            if is_export
+            else ("entity_energy_price",)
+        )
 
-        if (number_price := item.get(number_key)) is not None:
-            return float(number_price)
-        if entity_id := item.get(entity_key):
-            if (state := hass.states.get(entity_id)) is not None:
-                try:
-                    return float(state.state)
-                except (TypeError, ValueError):
-                    pass
+        for number_key in number_keys:
+            if (number_price := item.get(number_key)) is not None:
+                return float(number_price)
+        for entity_key in entity_keys:
+            if entity_id := item.get(entity_key):
+                if (state := hass.states.get(entity_id)) is not None:
+                    try:
+                        return float(state.state)
+                    except (TypeError, ValueError):
+                        pass
 
     return DEFAULT_PRICE_FALLBACK
 
