@@ -61,28 +61,40 @@ async def _async_statistic_options(
 
 
 DEFAULT_PRICE_FALLBACK = -10.0
+V2_PRICE_RESOURCES = {"electricity", "gas", "water"}
 
 
-async def _async_energy_dashboard_price(
-    hass: HomeAssistant, source_statistic: str, cost_statistic: str
-) -> float:
-    """Return the configured price from the energy dashboard, or -10 as fallback."""
-    try:
-        from homeassistant.components.energy.data import async_get_manager
+def _iter_energy_price_items(data: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Extract price-bearing entries from Energy Dashboard v1 or v2 data."""
+    if not data:
+        return []
 
-        manager = await async_get_manager(hass)
-        energy_sources = (manager.data or {}).get("energy_sources", [])
-    except Exception:  # pragma: no cover - energy component unavailable
-        return DEFAULT_PRICE_FALLBACK
+    if "sources" in data:
+        return [
+            source
+            for source in (data.get("sources") or [])
+            if source.get("resource") in V2_PRICE_RESOURCES and source.get("type") == "meter"
+        ]
 
     items: list[dict[str, Any]] = []
-    for source in energy_sources:
-        items.append(source)
-        if source.get("type") == "grid":
-            items.extend(source.get("flow_from", []))
-            items.extend(source.get("flow_to", []))
+    for source in data.get("energy_sources") or []:
+        source_type = source.get("type")
+        if source_type == "grid":
+            items.extend(source.get("flow_from") or [])
+            items.extend(source.get("flow_to") or [])
+        elif source_type in ("gas", "water"):
+            items.append(source)
+    return items
 
-    for item in items:
+
+def _extract_energy_dashboard_price(
+    hass: HomeAssistant,
+    data: dict[str, Any] | None,
+    source_statistic: str,
+    cost_statistic: str,
+) -> float:
+    """Resolve the configured price from Energy Dashboard v1 or v2 data."""
+    for item in _iter_energy_price_items(data):
         is_export = (
             cost_statistic == item.get("stat_compensation")
             or source_statistic == item.get("stat_energy_to")
@@ -107,6 +119,21 @@ async def _async_energy_dashboard_price(
                     pass
 
     return DEFAULT_PRICE_FALLBACK
+
+
+async def _async_energy_dashboard_price(
+    hass: HomeAssistant, source_statistic: str, cost_statistic: str
+) -> float:
+    """Return the configured price from the energy dashboard, or -10 as fallback."""
+    try:
+        from homeassistant.components.energy.data import async_get_manager
+
+        manager = await async_get_manager(hass)
+        data = manager.data
+    except Exception:  # pragma: no cover - energy component unavailable
+        return DEFAULT_PRICE_FALLBACK
+
+    return _extract_energy_dashboard_price(hass, data, source_statistic, cost_statistic)
 
 
 def _uncovered_ranges(
