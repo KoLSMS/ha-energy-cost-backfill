@@ -107,21 +107,22 @@ def _extract_energy_dashboard_price(
         if not (is_export or is_import):
             continue
 
-        number_keys = (
-            ("number_energy_price_export", "number_energy_price")
-            if is_export
-            else ("number_energy_price",)
-        )
-        entity_keys = (
-            ("entity_energy_price_export", "entity_energy_price")
-            if is_export
-            else ("entity_energy_price",)
-        )
+        if is_export:
+            key_pairs: tuple[tuple[str, str], ...] = (
+                ("number_energy_price_export", "entity_energy_price_export"),
+            )
+            # v1 flow_to export-only entries have no import fields and use the generic keys
+            if item.get("stat_energy_from") is None and item.get("stat_cost") is None:
+                key_pairs = (
+                    ("number_energy_price_export", "entity_energy_price_export"),
+                    ("number_energy_price", "entity_energy_price"),
+                )
+        else:
+            key_pairs = (("number_energy_price", "entity_energy_price"),)
 
-        for number_key in number_keys:
+        for number_key, entity_key in key_pairs:
             if (number_price := item.get(number_key)) is not None:
                 return float(number_price)
-        for entity_key in entity_keys:
             if entity_id := item.get(entity_key):
                 if (state := hass.states.get(entity_id)) is not None:
                     try:
