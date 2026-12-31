@@ -188,8 +188,8 @@ def test_v2_flat_grid_import_and_export() -> None:
     )
 
 
-def test_v2_gas_water_and_ignored_sources() -> None:
-    """Verify v2 gas/water meters work while heat, home, storage, production are ignored."""
+def test_v2_gas_water_heat_and_ignored_sources() -> None:
+    """Verify v2 gas/water/heat meters work while home, storage, production, fixed_costs are ignored."""
     data = {
         "sources": [
             {
@@ -245,7 +245,7 @@ def test_v2_gas_water_and_ignored_sources() -> None:
     }
     hass = _fake_hass({"input_number.water": "3.85"})
 
-    assert len(_iter_energy_price_items(data)) == 2
+    assert len(_iter_energy_price_items(data)) == 3
     assert (
         _extract_energy_dashboard_price(hass, data, "sensor.gas_total", "sensor.gas_total_cost")
         == 1.18
@@ -256,17 +256,25 @@ def test_v2_gas_water_and_ignored_sources() -> None:
         )
         == 3.85
     )
-    # Ignored sources must fall back
     assert (
         _extract_energy_dashboard_price(hass, data, "sensor.heat_total", "sensor.heat_total_cost")
-        == DEFAULT_PRICE_FALLBACK
+        == 0.15
     )
+    # Ignored sources and native fixed_costs must fall back
     assert (
         _extract_energy_dashboard_price(hass, data, "sensor.home_total", "sensor.home_total_cost")
         == DEFAULT_PRICE_FALLBACK
     )
     assert (
         _extract_energy_dashboard_price(hass, data, "sensor.bat_out", "sensor.bat_cost")
+        == DEFAULT_PRICE_FALLBACK
+    )
+    assert (
+        _extract_energy_dashboard_price(hass, data, "sensor.solar", "sensor.solar_cost")
+        == DEFAULT_PRICE_FALLBACK
+    )
+    assert (
+        _extract_energy_dashboard_price(hass, data, "sensor.fc1", "fc1")
         == DEFAULT_PRICE_FALLBACK
     )
 

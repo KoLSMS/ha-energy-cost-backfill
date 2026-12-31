@@ -6,8 +6,6 @@ import asyncio
 from datetime import datetime
 import logging
 
-import voluptuous as vol
-
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
@@ -23,6 +21,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
+import voluptuous as vol
 
 from .backfill import BackfillResult, PricePeriod, async_backfill
 from .const import (

@@ -5,8 +5,6 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any
 
-import voluptuous as vol
-
 from homeassistant.components.recorder.statistics import async_list_statistic_ids
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_NAME
@@ -14,6 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
+import voluptuous as vol
 
 from .backfill import PricePeriod, async_find_first_hour, floor_to_hour
 from .const import (
@@ -61,7 +60,7 @@ async def _async_statistic_options(
 
 
 DEFAULT_PRICE_FALLBACK = -10.0
-V2_PRICE_RESOURCES = {"electricity", "gas", "water"}
+V2_PRICE_RESOURCES = {"electricity", "gas", "water", "heat"}
 
 
 def _iter_energy_price_items(data: dict[str, Any] | None) -> list[dict[str, Any]]:
