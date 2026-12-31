@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -69,9 +70,12 @@ def test_price_period_ht_nt_and_overlap() -> None:
     assert daytime.price_for_hour(datetime(2026, 2, 10, 5, 0)) == (0.30, False)
 
 
-@pytest.mark.asyncio
-async def test_backfill_tariff_transition_and_rounding() -> None:
+def test_backfill_tariff_transition_and_rounding() -> None:
     """Verify multi-period tariff transition, HT/NT breakdown, and 6-digit rounding."""
+    asyncio.run(_run_backfill_tariff_transition_and_rounding())
+
+
+async def _run_backfill_tariff_transition_and_rounding() -> None:
     orig_tz = dt_util.get_default_time_zone()
     dt_util.set_default_time_zone(ZoneInfo("Europe/Berlin"))
     try:
@@ -169,9 +173,12 @@ async def test_backfill_tariff_transition_and_rounding() -> None:
         dt_util.set_default_time_zone(orig_tz)
 
 
-@pytest.mark.asyncio
-async def test_backfill_dst_transitions_and_idempotency() -> None:
+def test_backfill_dst_transitions_and_idempotency() -> None:
     """Verify 23h spring-forward and 25h fall-back DST days and idempotent re-run."""
+    asyncio.run(_run_backfill_dst_transitions_and_idempotency())
+
+
+async def _run_backfill_dst_transitions_and_idempotency() -> None:
     orig_tz = dt_util.get_default_time_zone()
     dt_util.set_default_time_zone(ZoneInfo("Europe/Berlin"))
     try:
@@ -248,9 +255,12 @@ async def test_backfill_dst_transitions_and_idempotency() -> None:
         dt_util.set_default_time_zone(orig_tz)
 
 
-@pytest.mark.asyncio
-async def test_backfill_validation_errors() -> None:
+def test_backfill_validation_errors() -> None:
     """Verify future cutoff and missing price coverage raise BackfillError."""
+    asyncio.run(_run_backfill_validation_errors())
+
+
+async def _run_backfill_validation_errors() -> None:
     future = dt_util.utcnow() + timedelta(days=2)
     with pytest.raises(BackfillError, match="future"):
         await async_backfill(
