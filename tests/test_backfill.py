@@ -148,7 +148,8 @@ async def _run_backfill_tariff_transition_and_rounding() -> None:
             assert dry.rows_after_cutoff is True
             assert dry.adjustment == round(expected_cost - 0.1, ROUND_DIGITS)
             assert dry.monthly_breakdown == {"2026-03": round(expected_cost, 2)}
-            assert len(dry.period_breakdown) == 2
+            assert len(dry.period_breakdown) == 3
+            assert [b.get("tariff") for b in dry.period_breakdown] == ["HT", "NT", None]
             import_mock.assert_not_called()
             fake_instance.async_adjust_statistics.assert_not_called()
 
