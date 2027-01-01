@@ -1142,3 +1142,269 @@ async def _run_sqlite_recorder_repeated_crash_null_rollback_and_both_tables() ->
         finally:
             await hass2.async_stop()
             dt_util.set_default_time_zone(orig_tz)
+
+
+def test_sqlite_recorder_purged_ambiguous_checks_and_cutoff_change_preview() -> None:
+    """Test purged check rows, partial/ambiguous post-cutoff abort, and changed-cutoff dry-run parity."""
+    asyncio.run(_run_sqlite_recorder_purged_ambiguous_checks_and_cutoff_change_preview())
+
+
+async def _run_sqlite_recorder_purged_ambiguous_checks_and_cutoff_change_preview() -> None:
+    orig_tz = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(ZoneInfo("Europe/Berlin"))
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        t0 = datetime(2026, 3, 10, 10, 0, tzinfo=UTC)
+        cutoff = datetime(2026, 3, 10, 13, 0, tzinfo=UTC)
+        periods = [PricePeriod(start=date(2026, 3, 1), end=None, price=0.30)]
+
+        hass, db_path = await _create_hass_with_sqlite_recorder(tmp_dir)
+        try:
+            instance = get_instance(hass)
+            from custom_components.energy_cost_backfill.backfill import _save_pending_adjustment
+
+            src_meta = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "Purge Src",
+                "source": "recorder",
+                "statistic_id": "sensor.purge_src",
+                "unit_class": "energy",
+                "unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
+            }
+            cost_meta = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "Purge Cost",
+                "source": "recorder",
+                "statistic_id": "sensor.purge_cost",
+                "unit_class": None,
+                "unit_of_measurement": "EUR",
+            }
+            # 1 kWh/h for 11:00..15:00
+            async_import_statistics(
+                hass,
+                src_meta,
+                [
+                    {"start": t0, "state": 10.0, "sum": 10.0},
+                    {"start": t0 + timedelta(hours=1), "state": 12.0, "sum": 12.0},
+                    {"start": t0 + timedelta(hours=2), "state": 14.0, "sum": 14.0},
+                    {"start": cutoff, "state": 15.0, "sum": 15.0},
+                    {"start": cutoff + timedelta(hours=1), "state": 16.0, "sum": 16.0},
+                ],
+            )
+            # Pre-cutoff 1.20 EUR already committed, post-cutoff 13:00 already shifted to 1.20 EUR,
+            # while a 5-minute check row at 13:00 was purged -> must NOT re-shift to 2.40!
+            async_import_statistics(
+                hass,
+                cost_meta,
+                [
+                    {"start": t0, "state": 0.0, "sum": 0.0},
+                    {"start": t0 + timedelta(hours=1), "state": 0.6, "sum": 0.6},
+                    {"start": t0 + timedelta(hours=2), "state": 1.2, "sum": 1.2},
+                    {"start": cutoff, "state": 0.0, "sum": 1.2},
+                ],
+            )
+            await instance.async_block_till_done()
+
+            checks_with_purged_5min = [
+                {"period": "hour", "start": cutoff.isoformat(), "old_sum": 0.0},
+                {"period": "5minute", "start": cutoff.isoformat(), "old_sum": 0.1},
+            ]
+            await _save_pending_adjustment(
+                hass,
+                "sensor.purge_cost",
+                {
+                    "cutoff": cutoff.isoformat(),
+                    "base_adjustment": 0.0,
+                    "base_checks": checks_with_purged_5min,
+                    "expected_last_hour": (t0 + timedelta(hours=2)).isoformat(),
+                    "expected_pre_cutoff_sum": 1.2,
+                    "adjustment": 1.2,
+                    "unit": "EUR",
+                    "checks": checks_with_purged_5min,
+                },
+            )
+
+            dry_purged = await async_backfill(
+                hass,
+                source_statistic="sensor.purge_src",
+                cost_statistic="sensor.purge_cost",
+                cutoff=cutoff,
+                periods=periods,
+                dry_run=True,
+            )
+            assert dry_purged.adjustment == 0.0
+
+            res_purged = await async_backfill(
+                hass,
+                source_statistic="sensor.purge_src",
+                cost_statistic="sensor.purge_cost",
+                cutoff=cutoff,
+                periods=periods,
+                dry_run=False,
+            )
+            assert res_purged.adjustment == 0.0
+            assert [round(r[2], 6) for r in _read_sqlite_stats(db_path, "sensor.purge_cost")] == [
+                0.0,
+                0.6,
+                1.2,
+                1.2,
+            ]
+
+            # --- Case 2: Missing check row while remaining row is UNSHIFTED -> abort without mutation ---
+            await _save_pending_adjustment(
+                hass,
+                "sensor.purge_cost",
+                {
+                    "cutoff": cutoff.isoformat(),
+                    "base_adjustment": 0.0,
+                    "base_checks": checks_with_purged_5min,
+                    "expected_last_hour": (t0 + timedelta(hours=2)).isoformat(),
+                    "expected_pre_cutoff_sum": 1.2,
+                    "adjustment": 1.2,
+                    "unit": "EUR",
+                    "checks": [
+                        {"period": "hour", "start": cutoff.isoformat(), "old_sum": 1.2},  # unshifted!
+                        {"period": "5minute", "start": cutoff.isoformat(), "old_sum": 0.1},  # missing!
+                    ],
+                },
+            )
+            with pytest.raises(BackfillError, match="Ambiguous post-cutoff state"):
+                await async_backfill(
+                    hass,
+                    source_statistic="sensor.purge_src",
+                    cost_statistic="sensor.purge_cost",
+                    cutoff=cutoff,
+                    periods=periods,
+                    dry_run=False,
+                )
+            assert [round(r[2], 6) for r in _read_sqlite_stats(db_path, "sensor.purge_cost")] == [
+                0.0,
+                0.6,
+                1.2,
+                1.2,
+            ]
+
+            # --- Case 3: Partially shifted rows (13:00=1.20 shifted, 14:00=0.0 unshifted) -> abort ---
+            async_import_statistics(
+                hass,
+                cost_meta,
+                [{"start": cutoff + timedelta(hours=1), "state": 0.0, "sum": 0.0}],
+            )
+            await instance.async_block_till_done()
+            partial_checks = [
+                {"period": "hour", "start": cutoff.isoformat(), "old_sum": 0.0},
+                {"period": "hour", "start": (cutoff + timedelta(hours=1)).isoformat(), "old_sum": 0.0},
+            ]
+            await _save_pending_adjustment(
+                hass,
+                "sensor.purge_cost",
+                {
+                    "cutoff": cutoff.isoformat(),
+                    "base_adjustment": 0.0,
+                    "base_checks": partial_checks,
+                    "expected_last_hour": (t0 + timedelta(hours=2)).isoformat(),
+                    "expected_pre_cutoff_sum": 1.2,
+                    "adjustment": 1.2,
+                    "unit": "EUR",
+                    "checks": partial_checks,
+                },
+            )
+            with pytest.raises(BackfillError, match="Ambiguous post-cutoff state"):
+                await async_backfill(
+                    hass,
+                    source_statistic="sensor.purge_src",
+                    cost_statistic="sensor.purge_cost",
+                    cutoff=cutoff,
+                    periods=periods,
+                    dry_run=False,
+                )
+            assert [round(r[2], 6) for r in _read_sqlite_stats(db_path, "sensor.purge_cost")] == [
+                0.0,
+                0.6,
+                1.2,
+                1.2,
+                0.0,
+            ]
+
+            # --- Case 4: Dry-run parity with changed start/cutoff & pending unapplied recovery ---
+            # Set 13:00=0.0, 14:00=0.5, 15:00=0.8 (all unshifted) with pending +1.20 at 13:00
+            async_import_statistics(
+                hass,
+                cost_meta,
+                [
+                    {"start": cutoff, "state": 0.0, "sum": 0.0},
+                    {"start": cutoff + timedelta(hours=1), "state": 0.5, "sum": 0.5},
+                    {"start": cutoff + timedelta(hours=2), "state": 0.8, "sum": 0.8},
+                ],
+            )
+            await instance.async_block_till_done()
+            await _save_pending_adjustment(
+                hass,
+                "sensor.purge_cost",
+                {
+                    "cutoff": cutoff.isoformat(),
+                    "base_adjustment": 0.0,
+                    "base_checks": [
+                        {"period": "hour", "start": cutoff.isoformat(), "old_sum": 0.0},
+                        {"period": "hour", "start": (cutoff + timedelta(hours=1)).isoformat(), "old_sum": 0.5},
+                        {"period": "hour", "start": (cutoff + timedelta(hours=2)).isoformat(), "old_sum": 0.8},
+                    ],
+                    "expected_last_hour": (t0 + timedelta(hours=2)).isoformat(),
+                    "expected_pre_cutoff_sum": 1.2,
+                    "adjustment": 1.2,
+                    "unit": "EUR",
+                    "checks": [
+                        {"period": "hour", "start": cutoff.isoformat(), "old_sum": 0.0},
+                        {"period": "hour", "start": (cutoff + timedelta(hours=1)).isoformat(), "old_sum": 0.5},
+                        {"period": "hour", "start": (cutoff + timedelta(hours=2)).isoformat(), "old_sum": 0.8},
+                    ],
+                },
+            )
+
+            # Preview for [14:00, 15:00): after healing 13:00 (+1.20), initial_cost_sum=1.20,
+            # previous_sum_before_cutoff=1.70, 1 kWh*0.30=0.30 -> new_total=1.50, adjustment=-0.20
+            dry_changed = await async_backfill(
+                hass,
+                source_statistic="sensor.purge_src",
+                cost_statistic="sensor.purge_cost",
+                start=cutoff + timedelta(hours=1),
+                cutoff=cutoff + timedelta(hours=2),
+                periods=periods,
+                dry_run=True,
+            )
+            assert dry_changed.adjustment == -0.2
+            # Dry-run must NOT mutate DB
+            assert [round(r[2], 6) for r in _read_sqlite_stats(db_path, "sensor.purge_cost")] == [
+                0.0,
+                0.6,
+                1.2,
+                0.0,
+                0.5,
+                0.8,
+            ]
+
+            written_changed = await async_backfill(
+                hass,
+                source_statistic="sensor.purge_src",
+                cost_statistic="sensor.purge_cost",
+                start=cutoff + timedelta(hours=1),
+                cutoff=cutoff + timedelta(hours=2),
+                periods=periods,
+                dry_run=False,
+            )
+            assert written_changed.adjustment == dry_changed.adjustment == -0.2
+            assert [round(r[2], 6) for r in _read_sqlite_stats(db_path, "sensor.purge_cost")] == [
+                0.0,
+                0.6,
+                1.2,
+                1.2,
+                1.5,
+                1.8,
+            ]
+        finally:
+            await hass.async_stop()
+            dt_util.set_default_time_zone(orig_tz)

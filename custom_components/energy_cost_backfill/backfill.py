@@ -345,27 +345,33 @@ async def _verify_pre_cutoff_committed(
     return abs(rows[0][1] - float(expected_sum)) <= _SUM_TOLERANCE
 
 
-async def _verify_post_cutoff_shifted(
+async def _classify_post_cutoff_state(
     hass: HomeAssistant,
     cost_statistic: str,
     checks: list[dict[str, Any]],
     adjustment: float,
-) -> bool:
-    """Return True if ALL recorded post-cutoff rows in both tables reflect the expected shift."""
+) -> str:
+    """Classify post-cutoff rows as 'shifted', 'unshifted', or 'ambiguous'."""
     if not checks:
-        return True
+        return "shifted"
+
+    shifted_count = 0
+    unshifted_count = 0
+    other_count = 0
+    missing_count = 0
+
     if _get_pending_store(hass) is not None:
-        hour_expected: dict[int, float] = {}
-        short_expected: dict[int, float] = {}
+        hour_checks: dict[int, float] = {}
+        short_checks: dict[int, float] = {}
         for check in checks:
             start = dt_util.parse_datetime(check["start"])
             if start is None:
-                return False
-            expected = round(float(check["old_sum"]) + adjustment, ROUND_DIGITS)
-            target = short_expected if check["period"] == "5minute" else hour_expected
-            target[round(start.timestamp())] = expected
+                return "ambiguous"
+            target = short_checks if check["period"] == "5minute" else hour_checks
+            target[round(start.timestamp())] = float(check["old_sum"])
 
-        def _verify_db() -> bool:
+        def _inspect_db() -> tuple[int, int, int, int]:
+            s_cnt = u_cnt = o_cnt = m_cnt = 0
             with session_scope(hass=hass) as session:
                 meta_id = (
                     session.query(StatisticsMeta.id)
@@ -373,52 +379,83 @@ async def _verify_post_cutoff_shifted(
                     .scalar()
                 )
                 if meta_id is None:
-                    return False
-                for table, expected_map in (
-                    (Statistics, hour_expected),
-                    (StatisticsShortTerm, short_expected),
+                    return 0, 0, 0, len(checks)
+                for table, check_map in (
+                    (Statistics, hour_checks),
+                    (StatisticsShortTerm, short_checks),
                 ):
-                    if not expected_map:
+                    if not check_map:
                         continue
                     rows = (
                         session.query(table.start_ts, table.sum)
                         .filter(
                             table.metadata_id == meta_id,
-                            table.start_ts.in_([float(ts) for ts in expected_map]),
+                            table.start_ts.in_([float(ts) for ts in check_map]),
                         )
                         .all()
                     )
                     actual_map = {
-                        round(float(ts)): float(total)
+                        round(float(ts)): (float(total) if total is not None else None)
                         for ts, total in rows
-                        if total is not None
                     }
-                    for ts, expected in expected_map.items():
+                    for ts, old_sum in check_map.items():
                         actual = actual_map.get(ts)
-                        if actual is None or abs(actual - expected) > _SUM_TOLERANCE:
-                            return False
-                return True
+                        if actual is None:
+                            m_cnt += 1
+                        elif abs(actual - round(old_sum + adjustment, ROUND_DIGITS)) <= _SUM_TOLERANCE:
+                            s_cnt += 1
+                        elif abs(actual - round(old_sum, ROUND_DIGITS)) <= _SUM_TOLERANCE:
+                            u_cnt += 1
+                        else:
+                            o_cnt += 1
+            return s_cnt, u_cnt, o_cnt, m_cnt
 
-        return await get_instance(hass).async_add_executor_job(_verify_db)
-
-    for check in checks:
-        start = dt_util.parse_datetime(check["start"])
-        if start is None:
-            return False
-        step = timedelta(minutes=5) if check["period"] == "5minute" else timedelta(hours=1)
-        rows = await _async_sums(
-            hass,
-            cost_statistic,
-            start,
-            start + step,
-            period=check["period"],
+        shifted_count, unshifted_count, other_count, missing_count = (
+            await get_instance(hass).async_add_executor_job(_inspect_db)
         )
-        if not rows:
-            return False
-        expected = round(float(check["old_sum"]) + adjustment, ROUND_DIGITS)
-        if abs(rows[0][1] - expected) > _SUM_TOLERANCE:
-            return False
-    return True
+    else:
+        for check in checks:
+            start = dt_util.parse_datetime(check["start"])
+            if start is None:
+                return "ambiguous"
+            old_sum = float(check["old_sum"])
+            step = timedelta(minutes=5) if check["period"] == "5minute" else timedelta(hours=1)
+            rows = await _async_sums(
+                hass,
+                cost_statistic,
+                start,
+                start + step,
+                period=check["period"],
+            )
+            if not rows:
+                missing_count += 1
+            elif abs(rows[0][1] - round(old_sum + adjustment, ROUND_DIGITS)) <= _SUM_TOLERANCE:
+                shifted_count += 1
+            elif abs(rows[0][1] - round(old_sum, ROUND_DIGITS)) <= _SUM_TOLERANCE:
+                unshifted_count += 1
+            else:
+                other_count += 1
+
+    if other_count > 0:
+        return "ambiguous"
+    if unshifted_count == len(checks) and missing_count == 0 and shifted_count == 0:
+        return "unshifted"
+    if shifted_count > 0 and unshifted_count == 0:
+        return "shifted"
+    return "ambiguous"
+
+
+async def _verify_post_cutoff_shifted(
+    hass: HomeAssistant,
+    cost_statistic: str,
+    checks: list[dict[str, Any]],
+    adjustment: float,
+) -> bool:
+    """Return True if ALL recorded post-cutoff rows in both tables reflect the expected shift."""
+    return (
+        await _classify_post_cutoff_state(hass, cost_statistic, checks, adjustment)
+        == "shifted"
+    )
 
 
 def _parse_hour_minute(value: str) -> tuple[int, int]:
@@ -656,22 +693,29 @@ async def async_backfill(
     pending = await _load_pending_adjustment(hass, cost_statistic)
     unapplied_pending_adj = 0.0
     pending_base_checks: list[dict[str, Any]] = []
+    virtual_shift_from: datetime | None = None
+    virtual_shift_delta = 0.0
     if pending is not None:
         base_adj = float(pending.get("base_adjustment", 0.0))
         new_adj = float(pending.get("adjustment", 0.0))
         total_pending_adj = round(base_adj + new_adj, ROUND_DIGITS)
         pending_checks = pending.get("checks") or pending.get("base_checks") or []
-        pending_shifted = bool(
-            pending_checks
-            and total_pending_adj != 0.0
-            and await _verify_post_cutoff_shifted(
+        post_state = (
+            await _classify_post_cutoff_state(
                 hass, cost_statistic, pending_checks, total_pending_adj
             )
+            if pending_checks and total_pending_adj != 0.0
+            else "shifted"
         )
-        if pending_shifted:
+        if post_state == "shifted":
             if not dry_run:
                 await _save_pending_adjustment(hass, cost_statistic, None)
             pending = None
+        elif post_state == "ambiguous":
+            raise BackfillError(
+                f"Ambiguous post-cutoff state for '{cost_statistic}' while recovering pending "
+                "adjustment; aborting without database changes."
+            )
         else:
             pre_committed = await _verify_pre_cutoff_committed(
                 hass,
@@ -709,10 +753,12 @@ async def async_backfill(
             pending is not None
             and unapplied_pending_adj != 0.0
             and pending.get("cutoff") != cutoff.isoformat()
-            and not dry_run
         ):
             pending_cutoff = dt_util.parse_datetime(str(pending.get("cutoff")))
-            if pending_cutoff is not None:
+            if dry_run:
+                virtual_shift_from = pending_cutoff
+                virtual_shift_delta = unapplied_pending_adj
+            elif pending_cutoff is not None:
                 instance = get_instance(hass)
                 instance.async_adjust_statistics(
                     cost_statistic,
@@ -735,10 +781,10 @@ async def async_backfill(
                         f"Pending post-cutoff adjustment for '{cost_statistic}' at "
                         f"{pending_cutoff.isoformat()} failed."
                     )
-            await _save_pending_adjustment(hass, cost_statistic, None)
-            pending = None
-            unapplied_pending_adj = 0.0
-            pending_base_checks = []
+                await _save_pending_adjustment(hass, cost_statistic, None)
+                pending = None
+                unapplied_pending_adj = 0.0
+                pending_base_checks = []
 
     query_start = start_bound if start_bound is not None else EPOCH
 
@@ -754,6 +800,8 @@ async def async_backfill(
         pre_cost = await _async_sums(hass, cost_statistic, EPOCH, start_bound)
         if pre_cost:
             initial_cost_sum = pre_cost[-1][1]
+            if virtual_shift_from is not None and pre_cost[-1][0] >= virtual_shift_from:
+                initial_cost_sum = round(initial_cost_sum + virtual_shift_delta, ROUND_DIGITS)
 
     # --- 2. Energy per hour in [query_start, cutoff) -------------------------
     source_rows = await _async_sums(
@@ -836,9 +884,16 @@ async def async_backfill(
             for row_start, orig_state, orig_sum in existing_in_window
         }
     )
-    result.previous_sum_before_cutoff = (
-        existing_in_window[-1][2] if existing_in_window else initial_cost_sum
-    )
+    if existing_in_window:
+        last_existing_start, _, last_existing_sum = existing_in_window[-1]
+        if virtual_shift_from is not None and last_existing_start >= virtual_shift_from:
+            result.previous_sum_before_cutoff = round(
+                last_existing_sum + virtual_shift_delta, ROUND_DIGITS
+            )
+        else:
+            result.previous_sum_before_cutoff = last_existing_sum
+    else:
+        result.previous_sum_before_cutoff = initial_cost_sum
 
     # Rows that exist (e.g. from a former manual import) at hours where the
     # source has no data would cause spikes -> give them the running total.
