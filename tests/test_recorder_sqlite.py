@@ -24,7 +24,7 @@ from homeassistant.components.recorder.statistics import (
     get_metadata,
     statistics_during_period,
 )
-from homeassistant.const import UnitOfEnergy
+from homeassistant.const import EVENT_HOMEASSISTANT_START, UnitOfEnergy
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.recorder import async_initialize_recorder
 from homeassistant.util import dt as dt_util
@@ -57,8 +57,9 @@ async def _create_hass_with_sqlite_recorder(tmp_dir: Path) -> tuple[HomeAssistan
         ),
     )
     assert ok is True
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
     instance = get_instance(hass)
-    await instance.async_block_till_done()
+    await asyncio.wait_for(instance.async_block_till_done(), timeout=15)
     return hass, db_path
 
 
