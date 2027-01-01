@@ -1,0 +1,381 @@
+"""Integration tests against a real SQLite Home Assistant Recorder database."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+import sqlite3
+import tempfile
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.models import StatisticMeanType
+from homeassistant.components.recorder.statistics import (
+    async_add_external_statistics,
+    async_import_statistics,
+    get_metadata,
+    statistics_during_period,
+)
+from homeassistant.const import UnitOfEnergy
+from homeassistant.core import HomeAssistant
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
+
+from custom_components.energy_cost_backfill.backfill import (
+    ROUND_DIGITS,
+    BackfillError,
+    PricePeriod,
+    async_backfill,
+)
+
+
+async def _create_hass_with_sqlite_recorder(tmp_dir: Path) -> tuple[HomeAssistant, Path]:
+    """Initialize a real HomeAssistant instance backed by a temporary SQLite recorder."""
+    db_path = tmp_dir / "home-assistant_v2.db"
+    hass = HomeAssistant(str(tmp_dir))
+    hass.config.language = "de"
+    ok = await async_setup_component(
+        hass,
+        "recorder",
+        {
+            "recorder": {
+                "db_url": f"sqlite:///{db_path}",
+                "commit_interval": 0,
+            }
+        },
+    )
+    assert ok is True
+    instance = get_instance(hass)
+    await instance.async_block_till_done()
+    return hass, db_path
+
+
+def _read_sqlite_stats(db_path: Path, statistic_id: str) -> list[tuple[float, float | None, float | None]]:
+    """Read (start_ts, state, sum) rows directly from SQLite statistics table."""
+    with sqlite3.connect(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT s.start_ts, s.state, s.sum
+            FROM statistics s
+            JOIN statistics_meta m ON s.metadata_id = m.id
+            WHERE m.statistic_id = ?
+            ORDER BY s.start_ts ASC
+            """,
+            (statistic_id,),
+        )
+        return cur.fetchall()
+
+
+def _read_sqlite_meta(db_path: Path, statistic_id: str) -> tuple[str | None, int | None, str | None]:
+    """Read (unit_class, mean_type, unit_of_measurement) directly from statistics_meta."""
+    with sqlite3.connect(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT unit_class, mean_type, unit_of_measurement
+            FROM statistics_meta
+            WHERE statistic_id = ?
+            """,
+            (statistic_id,),
+        )
+        row = cur.fetchone()
+        assert row is not None, f"Missing statistics_meta row for {statistic_id}"
+        return row
+
+
+def test_sqlite_recorder_cost_and_compensation_lifecycle() -> None:
+    """Test dry-run, cost write (4 kWh -> 1.20 EUR), compensation (0.32 EUR), shifting, and idempotency."""
+    asyncio.run(_run_sqlite_recorder_cost_and_compensation_lifecycle())
+
+
+async def _run_sqlite_recorder_cost_and_compensation_lifecycle() -> None:
+    orig_tz = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(ZoneInfo("Europe/Berlin"))
+    with tempfile.TemporaryDirectory() as tmp:
+        hass, db_path = await _create_hass_with_sqlite_recorder(Path(tmp))
+        try:
+            instance = get_instance(hass)
+            t0 = datetime(2026, 3, 10, 10, 0, tzinfo=UTC)
+            cutoff = datetime(2026, 3, 10, 13, 0, tzinfo=UTC)
+
+            source_meta = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "Grid Import",
+                "source": "recorder",
+                "statistic_id": "sensor.grid_import",
+                "unit_class": "energy",
+                "unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
+            }
+            cost_meta = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "Grid Import Cost",
+                "source": "recorder",
+                "statistic_id": "sensor.grid_import_cost",
+                "unit_class": None,
+                "unit_of_measurement": "EUR",
+            }
+            comp_meta = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "Grid Export Compensation",
+                "source": "energy",
+                "statistic_id": "energy:grid_export_comp",
+                "unit_class": None,
+                "unit_of_measurement": "EUR",
+            }
+            export_meta = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "Grid Export",
+                "source": "recorder",
+                "statistic_id": "sensor.grid_export",
+                "unit_class": "energy",
+                "unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
+            }
+
+            # 3 hours before cutoff -> 0 + 1 + 3 = 4 kWh delta (4 * 0.30 = 1.20 EUR)
+            async_import_statistics(
+                hass,
+                source_meta,
+                [
+                    {"start": t0, "state": 100.0, "sum": 100.0},
+                    {"start": t0 + timedelta(hours=1), "state": 101.0, "sum": 101.0},
+                    {"start": t0 + timedelta(hours=2), "state": 104.0, "sum": 104.0},
+                    {"start": cutoff, "state": 105.0, "sum": 105.0},
+                ],
+            )
+            # Cost statistic only has rows starting at cutoff (typical newly-configured price)
+            async_import_statistics(
+                hass,
+                cost_meta,
+                [
+                    {"start": cutoff, "state": 0.30, "sum": 0.30},
+                    {"start": cutoff + timedelta(hours=1), "state": 0.60, "sum": 0.60},
+                ],
+            )
+            # Export: 4 kWh * 0.08 = 0.32 EUR into external statistic energy:grid_export_comp
+            async_import_statistics(
+                hass,
+                export_meta,
+                [
+                    {"start": t0, "state": 10.0, "sum": 10.0},
+                    {"start": t0 + timedelta(hours=1), "state": 12.0, "sum": 12.0},
+                    {"start": t0 + timedelta(hours=2), "state": 14.0, "sum": 14.0},
+                ],
+            )
+            async_add_external_statistics(
+                hass,
+                comp_meta,
+                [{"start": cutoff, "state": 0.08, "sum": 0.08}],
+            )
+            await instance.async_block_till_done()
+
+            # 1. Dry-run must NOT modify SQLite statistics
+            periods = [PricePeriod(start=date(2026, 3, 1), end=None, price=0.30)]
+            dry = await async_backfill(
+                hass,
+                source_statistic="sensor.grid_import",
+                cost_statistic="sensor.grid_import_cost",
+                cutoff=cutoff,
+                periods=periods,
+                dry_run=True,
+            )
+            assert round(dry.cost, ROUND_DIGITS) == 1.2
+            assert dry.rows_after_cutoff is True
+            assert len(_read_sqlite_stats(db_path, "sensor.grid_import_cost")) == 2
+
+            # 2. Actual write -> 3 backfilled rows + 2 shifted rows = 5 rows total
+            written = await async_backfill(
+                hass,
+                source_statistic="sensor.grid_import",
+                cost_statistic="sensor.grid_import_cost",
+                cutoff=cutoff,
+                periods=periods,
+                dry_run=False,
+            )
+            assert round(written.cost, ROUND_DIGITS) == 1.2
+            assert written.adjustment == 1.2
+
+            db_rows = _read_sqlite_stats(db_path, "sensor.grid_import_cost")
+            assert len(db_rows) == 5
+            assert [round(r[2], 6) for r in db_rows] == [0.0, 0.3, 1.2, 1.5, 1.8]
+            unit_class, mean_type, unit = _read_sqlite_meta(db_path, "sensor.grid_import_cost")
+            assert unit == "EUR"
+            assert mean_type == StatisticMeanType.NONE.value
+            assert unit_class is None
+
+            # 3. Repeated identical run -> idempotent (adjustment == 0, sums unchanged)
+            repeat = await async_backfill(
+                hass,
+                source_statistic="sensor.grid_import",
+                cost_statistic="sensor.grid_import_cost",
+                cutoff=cutoff,
+                periods=periods,
+                dry_run=False,
+            )
+            assert repeat.adjustment == 0.0
+            db_rows_after = _read_sqlite_stats(db_path, "sensor.grid_import_cost")
+            assert [round(r[2], 6) for r in db_rows_after] == [0.0, 0.3, 1.2, 1.5, 1.8]
+
+            # 4. External compensation statistic (4 kWh * 0.08 = 0.32 EUR)
+            comp_res = await async_backfill(
+                hass,
+                source_statistic="sensor.grid_export",
+                cost_statistic="energy:grid_export_comp",
+                cutoff=cutoff,
+                periods=[PricePeriod(start=date(2026, 3, 1), end=None, price=0.08)],
+                dry_run=False,
+            )
+            assert round(comp_res.cost, ROUND_DIGITS) == 0.32
+            comp_rows = _read_sqlite_stats(db_path, "energy:grid_export_comp")
+            assert [round(r[2], 6) for r in comp_rows] == [0.0, 0.16, 0.32, 0.40]
+            _, ext_mean_type, ext_unit = _read_sqlite_meta(db_path, "energy:grid_export_comp")
+            assert ext_unit == "EUR"
+            assert ext_mean_type == StatisticMeanType.NONE.value
+        finally:
+            await hass.async_stop()
+            dt_util.set_default_time_zone(orig_tz)
+
+
+def test_sqlite_recorder_existing_costs_heat_dst_and_errors() -> None:
+    """Test existing cost overwrite, MWh district heating normalization, DST, and error handling."""
+    asyncio.run(_run_sqlite_recorder_existing_costs_heat_dst_and_errors())
+
+
+async def _run_sqlite_recorder_existing_costs_heat_dst_and_errors() -> None:
+    orig_tz = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(ZoneInfo("Europe/Berlin"))
+    with tempfile.TemporaryDirectory() as tmp:
+        hass, db_path = await _create_hass_with_sqlite_recorder(Path(tmp))
+        try:
+            instance = get_instance(hass)
+            # Across DST spring-forward on 2026-03-29 (00:00 UTC = 01:00 CET, 01:00 UTC = 03:00 CEST)
+            t0 = datetime(2026, 3, 28, 23, 0, tzinfo=UTC)  # 2026-03-29 00:00 CET (NT)
+            t1 = datetime(2026, 3, 29, 0, 0, tzinfo=UTC)   # 2026-03-29 01:00 CET (NT)
+            t2 = datetime(2026, 3, 29, 1, 0, tzinfo=UTC)   # 2026-03-29 03:00 CEST (NT)
+            t3 = datetime(2026, 3, 29, 5, 0, tzinfo=UTC)   # 2026-03-29 07:00 CEST (HT)
+            cutoff = datetime(2026, 3, 29, 6, 0, tzinfo=UTC)
+
+            heat_meta = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "District Heating",
+                "source": "recorder",
+                "statistic_id": "sensor.heat_mwh",
+                "unit_class": "energy",
+                "unit_of_measurement": UnitOfEnergy.MEGA_WATT_HOUR,
+            }
+            heat_cost_meta = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "District Heating Cost",
+                "source": "recorder",
+                "statistic_id": "sensor.heat_cost",
+                "unit_class": None,
+                "unit_of_measurement": "EUR",
+            }
+
+            # 0.001 MWh = 1 kWh per step -> 3 kWh total (2 kWh NT @ 0.10 + 1 kWh HT @ 0.15 = 0.35 EUR)
+            async_import_statistics(
+                hass,
+                heat_meta,
+                [
+                    {"start": t0, "state": 1.000, "sum": 1.000},
+                    {"start": t1, "state": 1.001, "sum": 1.001},
+                    {"start": t2, "state": 1.002, "sum": 1.002},
+                    {"start": t3, "state": 1.003, "sum": 1.003},
+                ],
+            )
+            # Pre-existing wrong cost rows (old wrong sum before cutoff = 1.00, after cutoff = 2.00)
+            async_import_statistics(
+                hass,
+                heat_cost_meta,
+                [
+                    {"start": t0, "state": 0.0, "sum": 0.0},
+                    {"start": t1, "state": 0.5, "sum": 0.5},
+                    {"start": t2, "state": 1.0, "sum": 1.0},
+                    {"start": cutoff, "state": 2.0, "sum": 2.0},
+                ],
+            )
+            await instance.async_block_till_done()
+
+            periods = [
+                PricePeriod(
+                    start=date(2026, 3, 1),
+                    end=None,
+                    price=0.15,
+                    off_peak_price=0.10,
+                    off_peak_start="00:00",
+                    off_peak_end="06:00",
+                )
+            ]
+
+            # Uncovered period error must leave DB untouched
+            with pytest.raises(BackfillError, match="no price period"):
+                await async_backfill(
+                    hass,
+                    source_statistic="sensor.heat_mwh",
+                    cost_statistic="sensor.heat_cost",
+                    cutoff=cutoff,
+                    periods=[],
+                    dry_run=False,
+                )
+            assert [round(r[2], 6) for r in _read_sqlite_stats(db_path, "sensor.heat_cost")] == [
+                0.0,
+                0.5,
+                1.0,
+                2.0,
+            ]
+
+            res = await async_backfill(
+                hass,
+                source_statistic="sensor.heat_mwh",
+                cost_statistic="sensor.heat_cost",
+                cutoff=cutoff,
+                periods=periods,
+                dry_run=False,
+            )
+            assert round(res.cost, ROUND_DIGITS) == 0.35
+            # old_sum_before_cutoff was 1.0, new_total is 0.35 -> adjustment = -0.65
+            assert res.adjustment == -0.65
+
+            rows = _read_sqlite_stats(db_path, "sensor.heat_cost")
+            assert [round(r[2], 6) for r in rows] == [0.0, 0.1, 0.2, 0.35, 1.35]
+
+            # Also verify HA's get_metadata and statistics_during_period see consistent data
+            meta = await instance.async_add_executor_job(
+                get_metadata, hass, statistic_ids={"sensor.heat_cost"}
+            )
+            assert "sensor.heat_cost" in meta
+            ha_stats = await instance.async_add_executor_job(
+                statistics_during_period,
+                hass,
+                t0,
+                cutoff + timedelta(hours=1),
+                {"sensor.heat_cost"},
+                "hour",
+                None,
+                {"sum"},
+            )
+            assert [round(r["sum"], 6) for r in ha_stats["sensor.heat_cost"]] == [
+                0.0,
+                0.1,
+                0.2,
+                0.35,
+                1.35,
+            ]
+        finally:
+            await hass.async_stop()
+            dt_util.set_default_time_zone(orig_tz)
