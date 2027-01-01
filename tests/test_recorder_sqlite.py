@@ -1408,3 +1408,186 @@ async def _run_sqlite_recorder_purged_ambiguous_checks_and_cutoff_change_preview
         finally:
             await hass.async_stop()
             dt_util.set_default_time_zone(orig_tz)
+
+
+def test_sqlite_recorder_partial_offset_rollback_journal_retention_and_concurrency() -> None:
+    """Test partial offset rollback across both tables, journal retention on failed restore, and concurrent journal saves."""
+    asyncio.run(_run_sqlite_recorder_partial_offset_rollback_journal_retention_and_concurrency())
+
+
+async def _run_sqlite_recorder_partial_offset_rollback_journal_retention_and_concurrency() -> None:
+    orig_tz = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(ZoneInfo("Europe/Berlin"))
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        t0 = datetime(2026, 3, 10, 10, 0, tzinfo=UTC)
+        cutoff = datetime(2026, 3, 10, 13, 0, tzinfo=UTC)
+        periods = [PricePeriod(start=date(2026, 3, 1), end=None, price=0.30)]
+
+        hass, db_path = await _create_hass_with_sqlite_recorder(tmp_dir)
+        try:
+            instance = get_instance(hass)
+            from custom_components.energy_cost_backfill.backfill import (
+                _load_pending_adjustment,
+                _save_pending_adjustment,
+            )
+
+            src_meta = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "Partial Src",
+                "source": "recorder",
+                "statistic_id": "sensor.part_src",
+                "unit_class": "energy",
+                "unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
+            }
+            cost_meta = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "Partial Cost",
+                "source": "recorder",
+                "statistic_id": "sensor.part_cost",
+                "unit_class": None,
+                "unit_of_measurement": "EUR",
+            }
+            async_import_statistics(
+                hass,
+                src_meta,
+                [
+                    {"start": t0, "state": 10.0, "sum": 10.0},
+                    {"start": t0 + timedelta(hours=1), "state": 12.0, "sum": 12.0},
+                    {"start": t0 + timedelta(hours=2), "state": 14.0, "sum": 14.0},
+                ],
+            )
+            async_import_statistics(
+                hass,
+                cost_meta,
+                [
+                    {"start": cutoff, "state": 0.0, "sum": 0.0},
+                    {"start": cutoff + timedelta(hours=1), "state": 0.0, "sum": 0.0},
+                ],
+            )
+            await instance.async_block_till_done()
+
+            with sqlite3.connect(db_path) as conn:
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT id FROM statistics_meta WHERE statistic_id = ?",
+                    ("sensor.part_cost",),
+                )
+                meta_id = cur.fetchone()[0]
+                for offset_min, val in ((0, 0.10), (5, 0.20)):
+                    ts = (cutoff + timedelta(minutes=offset_min)).timestamp()
+                    cur.execute(
+                        """
+                        INSERT INTO statistics_short_term (metadata_id, created_ts, start_ts, state, sum)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (meta_id, ts, ts, val, val),
+                    )
+                conn.commit()
+
+            def _partial_adjust(_stat_id, start_time, adjustment, _unit):
+                # Shift ONLY the first row in each table, leaving the second unshifted!
+                with sqlite3.connect(db_path) as conn:
+                    cur = conn.cursor()
+                    cur.execute(
+                        "UPDATE statistics SET sum = sum + ? WHERE metadata_id = ? AND start_ts = ?",
+                        (adjustment, meta_id, start_time.timestamp()),
+                    )
+                    cur.execute(
+                        "UPDATE statistics_short_term SET sum = sum + ? WHERE metadata_id = ? AND start_ts = ?",
+                        (adjustment, meta_id, start_time.timestamp()),
+                    )
+                    conn.commit()
+
+            # 1. Partial offset -> must restore BOTH pre-cutoff (deleted) AND post-cutoff (0.0, 0.0 / 0.10, 0.20)
+            with (
+                patch.object(instance, "async_adjust_statistics", _partial_adjust),
+                pytest.raises(BackfillError, match="restored"),
+            ):
+                await async_backfill(
+                    hass,
+                    source_statistic="sensor.part_src",
+                    cost_statistic="sensor.part_cost",
+                    cutoff=cutoff,
+                    periods=periods,
+                    dry_run=False,
+                )
+
+            assert [round(r[2], 6) for r in _read_sqlite_stats(db_path, "sensor.part_cost")] == [
+                0.0,
+                0.0,
+            ]
+            assert [
+                round(r[2], 6) for r in _read_sqlite_short_term_stats(db_path, "sensor.part_cost")
+            ] == [0.10, 0.20]
+            assert await _load_pending_adjustment(hass, "sensor.part_cost") is None
+
+            # 2. Regular retry after clean restore -> 1.20/1.20 and 1.30/1.40 (NEVER 2.40/1.20)
+            ok_res = await async_backfill(
+                hass,
+                source_statistic="sensor.part_src",
+                cost_statistic="sensor.part_cost",
+                cutoff=cutoff,
+                periods=periods,
+                dry_run=False,
+            )
+            assert ok_res.adjustment == 1.2
+            assert [round(r[2], 6) for r in _read_sqlite_stats(db_path, "sensor.part_cost")] == [
+                0.0,
+                0.6,
+                1.2,
+                1.2,
+                1.2,
+            ]
+            assert [
+                round(r[2], 6) for r in _read_sqlite_short_term_stats(db_path, "sensor.part_cost")
+            ] == [1.30, 1.40]
+
+            # 3. If post-cutoff restore itself fails on partial offset, journal MUST be retained
+            #    and subsequent retry must abort as ambiguous instead of blindly shifting again.
+            with (
+                patch.object(instance, "async_adjust_statistics", _partial_adjust),
+                patch(
+                    "custom_components.energy_cost_backfill.backfill._restore_post_cutoff_rows",
+                    side_effect=RuntimeError("restore blocked"),
+                ),
+                pytest.raises(BackfillError, match="journal was retained"),
+            ):
+                await async_backfill(
+                    hass,
+                    source_statistic="sensor.part_src",
+                    cost_statistic="sensor.part_cost",
+                    cutoff=cutoff,
+                    periods=[PricePeriod(start=date(2026, 3, 1), end=None, price=0.50)],
+                    dry_run=False,
+                )
+
+            assert await _load_pending_adjustment(hass, "sensor.part_cost") is not None
+            with pytest.raises(BackfillError, match="Ambiguous post-cutoff state"):
+                await async_backfill(
+                    hass,
+                    source_statistic="sensor.part_src",
+                    cost_statistic="sensor.part_cost",
+                    cutoff=cutoff,
+                    periods=[PricePeriod(start=date(2026, 3, 1), end=None, price=0.50)],
+                    dry_run=False,
+                )
+
+            # 4. Concurrent journal saves for two different statistics must not overwrite each other
+            await asyncio.gather(
+                _save_pending_adjustment(hass, "sensor.concurrent_a", {"adjustment": 1.0}),
+                _save_pending_adjustment(hass, "sensor.concurrent_b", {"adjustment": 2.0}),
+            )
+            assert (await _load_pending_adjustment(hass, "sensor.concurrent_a")) == {
+                "adjustment": 1.0
+            }
+            assert (await _load_pending_adjustment(hass, "sensor.concurrent_b")) == {
+                "adjustment": 2.0
+            }
+        finally:
+            await hass.async_stop()
+            dt_util.set_default_time_zone(orig_tz)

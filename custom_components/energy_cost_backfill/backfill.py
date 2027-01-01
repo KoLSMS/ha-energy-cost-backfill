@@ -58,6 +58,7 @@ from .const import (
     CONF_PERIOD_OFF_PEAK_START,
     CONF_PERIOD_PRICE,
     CONF_PERIOD_START,
+    DOMAIN,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -88,14 +89,26 @@ def _get_pending_store(hass: HomeAssistant) -> Store[dict[str, dict[str, Any]]] 
     return Store(hass, PENDING_STORAGE_VERSION, PENDING_STORAGE_KEY)
 
 
+def _get_pending_lock(hass: HomeAssistant) -> asyncio.Lock:
+    """Return a per-hass asyncio.Lock serializing pending journal access."""
+    locks = hass.data.setdefault(f"{DOMAIN}_pending_locks", {})
+    # One shared lock per hass instance protects load-modify-save on the single Store file.
+    lock = locks.get("lock")
+    if lock is None:
+        lock = asyncio.Lock()
+        locks["lock"] = lock
+    return lock
+
+
 async def _load_pending_adjustment(
     hass: HomeAssistant, cost_statistic: str
 ) -> dict[str, Any] | None:
     store = _get_pending_store(hass)
     if store is None:
         return None
-    data = await store.async_load() or {}
-    return data.get(cost_statistic)
+    async with _get_pending_lock(hass):
+        data = await store.async_load() or {}
+        return data.get(cost_statistic)
 
 
 async def _save_pending_adjustment(
@@ -104,14 +117,63 @@ async def _save_pending_adjustment(
     store = _get_pending_store(hass)
     if store is None:
         return
-    data = dict(await store.async_load() or {})
-    if payload is None:
-        if cost_statistic not in data:
-            return
-        data.pop(cost_statistic, None)
-    else:
-        data[cost_statistic] = payload
-    await store.async_save(data)
+    async with _get_pending_lock(hass):
+        data = dict(await store.async_load() or {})
+        if payload is None:
+            if cost_statistic not in data:
+                return
+            data.pop(cost_statistic, None)
+        else:
+            data[cost_statistic] = payload
+        await store.async_save(data)
+
+
+async def _restore_post_cutoff_rows(
+    hass: HomeAssistant,
+    statistic_id: str,
+    checks: list[dict[str, Any]],
+) -> None:
+    """Restore post-cutoff sum values in both statistics and statistics_short_term from checks."""
+    if not checks:
+        return
+    hour_restore: dict[int, float] = {}
+    short_restore: dict[int, float] = {}
+    for check in checks:
+        start = dt_util.parse_datetime(check["start"])
+        if start is None:
+            continue
+        target = short_restore if check["period"] == "5minute" else hour_restore
+        target[round(start.timestamp())] = float(check["old_sum"])
+
+    def _restore() -> None:
+        with session_scope(hass=hass) as session:
+            meta_id = (
+                session.query(StatisticsMeta.id)
+                .filter(StatisticsMeta.statistic_id == statistic_id)
+                .scalar()
+            )
+            if meta_id is None:
+                return
+            for table, restore_map in (
+                (Statistics, hour_restore),
+                (StatisticsShortTerm, short_restore),
+            ):
+                if not restore_map:
+                    continue
+                rows = (
+                    session.query(table)
+                    .filter(
+                        table.metadata_id == meta_id,
+                        table.start_ts.in_([float(ts) for ts in restore_map]),
+                    )
+                    .all()
+                )
+                for row in rows:
+                    old_sum = restore_map.get(round(float(row.start_ts)))
+                    if old_sum is not None:
+                        row.sum = old_sum
+
+    await get_instance(hass).async_add_executor_job(_restore)
 
 
 async def _block_recorder(instance: Any, hass: HomeAssistant) -> None:
@@ -1059,13 +1121,46 @@ async def async_backfill(
                 adjust_failed = True
 
         if adjust_failed:
-            if unapplied_pending_adj == 0.0:
-                await _rollback_pre_cutoff()
+            post_state = (
+                await _classify_post_cutoff_state(
+                    hass, cost_statistic, after_checks, result.adjustment
+                )
+                if after_checks
+                else "unshifted"
+            )
+            if post_state == "shifted":
                 await _save_pending_adjustment(hass, cost_statistic, None)
-            raise BackfillError(
-                f"Post-cutoff adjustment for '{cost_statistic}' did not complete; "
-                "pre-cutoff statistics were rolled back."
-            ) from adjust_error
+            elif post_state == "unshifted":
+                if unapplied_pending_adj == 0.0:
+                    await _rollback_pre_cutoff()
+                    await _save_pending_adjustment(hass, cost_statistic, None)
+                raise BackfillError(
+                    f"Post-cutoff adjustment for '{cost_statistic}' did not complete; "
+                    "pre-cutoff statistics were rolled back."
+                ) from adjust_error
+            else:
+                if has_real_store and unapplied_pending_adj == 0.0:
+                    try:
+                        await _restore_post_cutoff_rows(hass, cost_statistic, after_checks)
+                        await _rollback_pre_cutoff()
+                    except Exception:
+                        pass
+                    else:
+                        if (
+                            await _classify_post_cutoff_state(
+                                hass, cost_statistic, after_checks, result.adjustment
+                            )
+                            == "unshifted"
+                        ):
+                            await _save_pending_adjustment(hass, cost_statistic, None)
+                            raise BackfillError(
+                                f"Post-cutoff adjustment for '{cost_statistic}' partially failed; "
+                                "pre- and post-cutoff statistics were restored."
+                            ) from adjust_error
+                raise BackfillError(
+                    f"Post-cutoff adjustment for '{cost_statistic}' partially failed; "
+                    "pending journal was retained to prevent double-shifting."
+                ) from adjust_error
 
     await _save_pending_adjustment(hass, cost_statistic, None)
 
