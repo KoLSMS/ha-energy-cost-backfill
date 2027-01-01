@@ -759,7 +759,14 @@ async def async_backfill(
             await _save_pending_adjustment(hass, cost_statistic, None)
         raise BackfillError(f"Failed to import statistics for '{cost_statistic}': {err}") from err
 
-    if has_real_store and (verify_err := await _verify_imported_rows(hass, cost_statistic, new_sums)) is not None:
+    verify_err: str | None = None
+    if has_real_store:
+        for _ in range(3):
+            verify_err = await _verify_imported_rows(hass, cost_statistic, new_sums)
+            if verify_err is None:
+                break
+            await _block_recorder(instance, hass)
+    if verify_err is not None:
         if unapplied_pending_adj == 0.0:
             await _rollback_pre_cutoff()
             await _save_pending_adjustment(hass, cost_statistic, None)
