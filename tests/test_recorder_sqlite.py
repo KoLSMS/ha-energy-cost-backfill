@@ -11,7 +11,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from homeassistant.components.recorder import async_setup as recorder_async_setup, get_instance
+from homeassistant.components.recorder import (
+    CONFIG_SCHEMA as RECORDER_CONFIG_SCHEMA,
+    async_setup as recorder_async_setup,
+    get_instance,
+)
 from homeassistant.components.recorder.models import StatisticMeanType
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
@@ -39,12 +43,14 @@ async def _create_hass_with_sqlite_recorder(tmp_dir: Path) -> tuple[HomeAssistan
     hass.data.setdefault("integrations", {})
     ok = await recorder_async_setup(
         hass,
-        {
-            "recorder": {
-                "db_url": f"sqlite:///{db_path}",
-                "commit_interval": 0,
+        RECORDER_CONFIG_SCHEMA(
+            {
+                "recorder": {
+                    "db_url": f"sqlite:///{db_path}",
+                    "commit_interval": 0,
+                }
             }
-        },
+        ),
     )
     assert ok is True
     instance = get_instance(hass)
