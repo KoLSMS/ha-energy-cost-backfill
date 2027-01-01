@@ -192,22 +192,38 @@ async def _verify_imported_rows(
     """Return True if every imported row exists in DB with expected state and sum."""
     if not new_sums:
         return True
-    min_start = min(new_sums)
-    max_start = max(new_sums)
-    rows = await _async_state_sums(
-        hass, cost_statistic, min_start, max_start + timedelta(hours=1), period="hour"
-    )
-    by_start = {row_start: (state, total) for row_start, state, total in rows}
-    for row_start, expected in new_sums.items():
-        actual = by_start.get(row_start)
-        if actual is None:
-            return False
-        state, total = actual
-        if abs(total - expected) > _SUM_TOLERANCE:
-            return False
-        if state is None or abs(state - expected) > _SUM_TOLERANCE:
-            return False
-    return True
+    expected_by_ts = {round(start.timestamp()): expected for start, expected in new_sums.items()}
+
+    def _verify() -> bool:
+        with session_scope(hass=hass) as session:
+            meta_id = (
+                session.query(StatisticsMeta.id)
+                .filter(StatisticsMeta.statistic_id == cost_statistic)
+                .scalar()
+            )
+            if meta_id is None:
+                return False
+            rows = (
+                session.query(Statistics.start_ts, Statistics.state, Statistics.sum)
+                .filter(
+                    Statistics.metadata_id == meta_id,
+                    Statistics.start_ts.in_(list(expected_by_ts)),
+                )
+                .all()
+            )
+            actual_by_ts = {round(float(ts)): (state, total) for ts, state, total in rows}
+            for ts, expected in expected_by_ts.items():
+                actual = actual_by_ts.get(ts)
+                if actual is None:
+                    return False
+                state, total = actual
+                if total is None or abs(float(total) - expected) > _SUM_TOLERANCE:
+                    return False
+                if state is None or abs(float(state) - expected) > _SUM_TOLERANCE:
+                    return False
+            return True
+
+    return await get_instance(hass).async_add_executor_job(_verify)
 
 
 async def _verify_pre_cutoff_committed(
