@@ -380,6 +380,8 @@ def _validate_period(
             return None, "missing_off_peak_fields"
         op_start_hhmm = str(op_start)[:5]
         op_end_hhmm = str(op_end)[:5]
+        if op_start_hhmm[3:5] != "00" or op_end_hhmm[3:5] != "00":
+            return None, "off_peak_full_hours_only"
         if int(op_start_hhmm[:2]) == int(op_end_hhmm[:2]):
             return None, "invalid_off_peak_window"
         period_dict[CONF_PERIOD_OFF_PEAK_PRICE] = float(op_price)

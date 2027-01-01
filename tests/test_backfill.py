@@ -18,6 +18,7 @@ from custom_components.energy_cost_backfill.backfill import (
     PricePeriod,
     async_backfill,
 )
+from custom_components.energy_cost_backfill.config_flow import _validate_period
 
 
 class _FakeInstance:
@@ -68,6 +69,47 @@ def test_price_period_ht_nt_and_overlap() -> None:
     # Same-day NT: 01..04 are off-peak; 00 and 05 are peak
     assert daytime.price_for_hour(datetime(2026, 2, 10, 1, 0)) == (0.20, True)
     assert daytime.price_for_hour(datetime(2026, 2, 10, 5, 0)) == (0.30, False)
+
+    # Non-zero minutes (e.g. 22:30) must be rejected transparently
+    non_hourly = PricePeriod(
+        start=date(2026, 1, 1),
+        end=None,
+        price=0.35,
+        off_peak_price=0.22,
+        off_peak_start="22:30",
+        off_peak_end="06:00",
+    )
+    with pytest.raises(BackfillError, match="full hours"):
+        non_hourly.is_off_peak(22)
+
+    _, err = _validate_period(
+        {
+            "start": "2026-01-01",
+            "price": 0.35,
+            "off_peak": {
+                "off_peak_price": 0.22,
+                "off_peak_start": "22:30:00",
+                "off_peak_end": "06:00:00",
+            },
+        },
+        [],
+    )
+    assert err == "off_peak_full_hours_only"
+
+    period_ok, err_ok = _validate_period(
+        {
+            "start": "2026-01-01",
+            "price": 0.35,
+            "off_peak": {
+                "off_peak_price": 0.22,
+                "off_peak_start": "22:00:00",
+                "off_peak_end": "06:00:00",
+            },
+        },
+        [],
+    )
+    assert err_ok is None
+    assert period_ok is not None
 
 
 def test_backfill_tariff_transition_and_rounding() -> None:

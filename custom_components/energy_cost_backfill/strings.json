@@ -78,6 +78,7 @@
       "start_after_cutoff": "Start must be before the cutoff.",
       "missing_fields": "Please fill in start date and price (or enable Back to previous step).",
       "missing_off_peak_fields": "Please fill in all three off-peak fields (price, start time, end time) or leave all empty.",
+      "off_peak_full_hours_only": "Off-peak start and end times must be full hours (HH:00), because Home Assistant statistics are hourly.",
       "invalid_off_peak_window": "Off-peak start and end hour must be different."
     },
     "abort": {
@@ -183,6 +184,7 @@
       "start_after_cutoff": "Start must be before the cutoff.",
       "missing_fields": "Please fill in start date and price (or enable Back to menu).",
       "missing_off_peak_fields": "Please fill in all three off-peak fields (price, start time, end time) or leave all empty.",
+      "off_peak_full_hours_only": "[%key:component::energy_cost_backfill::config::error::off_peak_full_hours_only%]",
       "invalid_off_peak_window": "Off-peak start and end hour must be different."
     }
   },

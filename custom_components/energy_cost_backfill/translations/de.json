@@ -78,6 +78,7 @@
       "start_after_cutoff": "Der Start muss vor dem Stichtag liegen.",
       "missing_fields": "Bitte Startdatum und Preis ausfüllen (oder „Zurück zum vorherigen Schritt“ aktivieren).",
       "missing_off_peak_fields": "Bitte alle drei NT-Felder ausfüllen (Preis, Beginn, Ende) oder alle leer lassen.",
+      "off_peak_full_hours_only": "NT-Beginn und NT-Ende müssen volle Stunden sein (HH:00), da Home-Assistant-Statistiken stündlich gespeichert werden.",
       "invalid_off_peak_window": "NT-Beginn und NT-Ende dürfen nicht in derselben Stunde liegen."
     },
     "abort": {
@@ -183,6 +184,7 @@
       "start_after_cutoff": "Der Start muss vor dem Stichtag liegen.",
       "missing_fields": "Bitte Startdatum und Preis ausfüllen (oder „Zurück zum Menü“ aktivieren).",
       "missing_off_peak_fields": "Bitte alle drei NT-Felder ausfüllen (Preis, Beginn, Ende) oder alle leer lassen.",
+      "off_peak_full_hours_only": "NT-Beginn und NT-Ende müssen volle Stunden sein (HH:00), da Home-Assistant-Statistiken stündlich gespeichert werden.",
       "invalid_off_peak_window": "NT-Beginn und NT-Ende dürfen nicht in derselben Stunde liegen."
     }
   },

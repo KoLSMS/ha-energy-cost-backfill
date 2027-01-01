@@ -8,6 +8,7 @@ from functools import partial
 from pathlib import Path
 import sqlite3
 import tempfile
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -386,6 +387,163 @@ async def _run_sqlite_recorder_existing_costs_heat_dst_and_errors() -> None:
                 0.2,
                 0.35,
                 1.35,
+            ]
+        finally:
+            await hass.async_stop()
+            dt_util.set_default_time_zone(orig_tz)
+
+
+def _read_sqlite_short_term_stats(
+    db_path: Path, statistic_id: str
+) -> list[tuple[float, float | None, float | None]]:
+    """Read (start_ts, state, sum) rows directly from SQLite statistics_short_term."""
+    with sqlite3.connect(db_path) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT s.start_ts, s.state, s.sum
+            FROM statistics_short_term s
+            JOIN statistics_meta m ON s.metadata_id = m.id
+            WHERE m.statistic_id = ?
+            ORDER BY s.start_ts ASC
+            """,
+            (statistic_id,),
+        )
+        return cur.fetchall()
+
+
+def test_sqlite_recorder_short_term_stats_and_partial_write_protection() -> None:
+    """Test 5-minute stats after cutoff (no hourly stats yet) and error-injection atomicity."""
+    asyncio.run(_run_sqlite_recorder_short_term_stats_and_partial_write_protection())
+
+
+async def _run_sqlite_recorder_short_term_stats_and_partial_write_protection() -> None:
+    orig_tz = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(ZoneInfo("Europe/Berlin"))
+    with tempfile.TemporaryDirectory() as tmp:
+        hass, db_path = await _create_hass_with_sqlite_recorder(Path(tmp))
+        try:
+            instance = get_instance(hass)
+            t0 = datetime(2026, 3, 10, 10, 0, tzinfo=UTC)
+            cutoff = datetime(2026, 3, 10, 13, 0, tzinfo=UTC)
+
+            source_meta = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "Grid Import",
+                "source": "recorder",
+                "statistic_id": "sensor.st_grid_import",
+                "unit_class": "energy",
+                "unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
+            }
+            cost_meta = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "Grid Import Cost",
+                "source": "recorder",
+                "statistic_id": "sensor.st_grid_cost",
+                "unit_class": None,
+                "unit_of_measurement": "EUR",
+            }
+
+            # 4 kWh before cutoff -> +1.20 EUR @ 0.30 EUR/kWh
+            async_import_statistics(
+                hass,
+                source_meta,
+                [
+                    {"start": t0, "state": 10.0, "sum": 10.0},
+                    {"start": t0 + timedelta(hours=1), "state": 12.0, "sum": 12.0},
+                    {"start": t0 + timedelta(hours=2), "state": 14.0, "sum": 14.0},
+                ],
+            )
+            # Last hourly cost row before cutoff is 0.0 EUR; NO hourly rows >= cutoff yet!
+            async_import_statistics(
+                hass,
+                cost_meta,
+                [{"start": t0 + timedelta(hours=2), "state": 0.0, "sum": 0.0}],
+            )
+            await instance.async_block_till_done()
+
+            # Insert 5-minute short-term statistics >= cutoff (0.10 and 0.20 EUR)
+            with sqlite3.connect(db_path) as conn:
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT id FROM statistics_meta WHERE statistic_id = ?",
+                    ("sensor.st_grid_cost",),
+                )
+                meta_id = cur.fetchone()[0]
+                for offset_min, val in ((0, 0.10), (5, 0.20)):
+                    ts = (cutoff + timedelta(minutes=offset_min)).timestamp()
+                    cur.execute(
+                        """
+                        INSERT INTO statistics_short_term (metadata_id, created_ts, start_ts, state, sum)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (meta_id, ts, ts, val, val),
+                    )
+                conn.commit()
+
+            periods = [PricePeriod(start=date(2026, 3, 1), end=None, price=0.30)]
+
+            # 1. Error injection during import must NOT shift short-term statistics
+            with (
+                patch(
+                    "custom_components.energy_cost_backfill.backfill.async_import_statistics",
+                    side_effect=RuntimeError("simulated import failure"),
+                ),
+                pytest.raises(RuntimeError, match="simulated import failure"),
+            ):
+                await async_backfill(
+                    hass,
+                    source_statistic="sensor.st_grid_import",
+                    cost_statistic="sensor.st_grid_cost",
+                    cutoff=cutoff,
+                    periods=periods,
+                    dry_run=False,
+                )
+            await instance.async_block_till_done()
+            assert [round(r[2], 6) for r in _read_sqlite_short_term_stats(db_path, "sensor.st_grid_cost")] == [
+                0.10,
+                0.20,
+            ]
+            assert [round(r[2], 6) for r in _read_sqlite_stats(db_path, "sensor.st_grid_cost")] == [0.0]
+
+            # 2. Normal write must detect short-term stats and shift 0.10, 0.20 -> 1.30, 1.40
+            res = await async_backfill(
+                hass,
+                source_statistic="sensor.st_grid_import",
+                cost_statistic="sensor.st_grid_cost",
+                cutoff=cutoff,
+                periods=periods,
+                dry_run=False,
+            )
+            assert res.rows_after_cutoff is True
+            assert res.adjustment == 1.2
+            assert [round(r[2], 6) for r in _read_sqlite_stats(db_path, "sensor.st_grid_cost")] == [
+                0.0,
+                0.6,
+                1.2,
+            ]
+            assert [round(r[2], 6) for r in _read_sqlite_short_term_stats(db_path, "sensor.st_grid_cost")] == [
+                1.30,
+                1.40,
+            ]
+
+            # 3. Repeated identical run must be idempotent (adjustment == 0.0, no double shift)
+            repeat = await async_backfill(
+                hass,
+                source_statistic="sensor.st_grid_import",
+                cost_statistic="sensor.st_grid_cost",
+                cutoff=cutoff,
+                periods=periods,
+                dry_run=False,
+            )
+            assert repeat.adjustment == 0.0
+            assert [round(r[2], 6) for r in _read_sqlite_short_term_stats(db_path, "sensor.st_grid_cost")] == [
+                1.30,
+                1.40,
             ]
         finally:
             await hass.async_stop()

@@ -70,9 +70,10 @@ class BackfillError(HomeAssistantError):
     """Raised when the backfill cannot be performed."""
 
 
-def _parse_hour_minute(value: str) -> int:
-    """Return the hour [0..23] from 'HH:MM' or 'HH:MM:SS'."""
-    return int(value.split(":", maxsplit=1)[0])
+def _parse_hour_minute(value: str) -> tuple[int, int]:
+    """Return (hour, minute) from 'HH:MM' or 'HH:MM:SS'."""
+    parts = value.split(":", maxsplit=2)
+    return int(parts[0]), int(parts[1]) if len(parts) > 1 else 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,8 +99,13 @@ class PricePeriod:
             or not self.off_peak_end
         ):
             return False
-        start_h = _parse_hour_minute(self.off_peak_start)
-        end_h = _parse_hour_minute(self.off_peak_end)
+        start_h, start_m = _parse_hour_minute(self.off_peak_start)
+        end_h, end_m = _parse_hour_minute(self.off_peak_end)
+        if start_m != 0 or end_m != 0:
+            raise BackfillError(
+                "Off-peak times must be on full hours (HH:00) because Home Assistant "
+                f"statistics are hourly (got '{self.off_peak_start}'–'{self.off_peak_end}')."
+            )
         if start_h == end_h:
             return False
         if start_h < end_h:
@@ -401,10 +407,14 @@ async def async_backfill(
         new_sums[row_start] = carried
         result.neutralised_rows += 1
 
-    after = await _async_sums(
-        hass, cost_statistic, cutoff, dt_util.utcnow() + timedelta(hours=1)
+    after_end = dt_util.utcnow() + timedelta(hours=1)
+    after_hour = await _async_sums(hass, cost_statistic, cutoff, after_end, period="hour")
+    after_short = (
+        []
+        if after_hour
+        else await _async_sums(hass, cost_statistic, cutoff, after_end, period="5minute")
     )
-    result.rows_after_cutoff = bool(after)
+    result.rows_after_cutoff = bool(after_hour or after_short)
     result.adjustment = round(cumulative - result.previous_sum_before_cutoff, ROUND_DIGITS)
 
     _LOGGER.debug("Backfill result for %s: %s", cost_statistic, result.as_dict())
@@ -421,11 +431,6 @@ async def async_backfill(
     # --- 3. Write ------------------------------------------------------------
     instance = get_instance(hass)
 
-    if result.rows_after_cutoff and result.adjustment != 0:
-        instance.async_adjust_statistics(
-            cost_statistic, cutoff, result.adjustment, result.unit
-        )
-
     statistics = [
         {"start": start, "sum": value, "state": value}
         for start, value in sorted(new_sums.items())
@@ -434,6 +439,11 @@ async def async_backfill(
         async_add_external_statistics(hass, cost_meta, statistics)
     else:
         async_import_statistics(hass, cost_meta, statistics)
+
+    if result.rows_after_cutoff and result.adjustment != 0:
+        instance.async_adjust_statistics(
+            cost_statistic, cutoff, result.adjustment, result.unit
+        )
 
     if hasattr(instance, "async_block_till_done"):
         await instance.async_block_till_done()
