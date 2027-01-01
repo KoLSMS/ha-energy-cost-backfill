@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder import async_setup as recorder_async_setup, get_instance
 from homeassistant.components.recorder.models import StatisticMeanType
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
@@ -21,7 +21,6 @@ from homeassistant.components.recorder.statistics import (
 )
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from custom_components.energy_cost_backfill.backfill import (
@@ -37,9 +36,9 @@ async def _create_hass_with_sqlite_recorder(tmp_dir: Path) -> tuple[HomeAssistan
     db_path = tmp_dir / "home-assistant_v2.db"
     hass = HomeAssistant(str(tmp_dir))
     hass.config.language = "de"
-    ok = await async_setup_component(
+    hass.data.setdefault("integrations", {})
+    ok = await recorder_async_setup(
         hass,
-        "recorder",
         {
             "recorder": {
                 "db_url": f"sqlite:///{db_path}",
