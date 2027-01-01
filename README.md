@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  Backfill missing historic costs or fix incorrect prices for <strong>electricity, gas, and water</strong> in the Home Assistant <strong>energy dashboard</strong> — without manual database edits.
+  Backfill missing historic costs or fix incorrect prices for <strong>electricity, gas, water, and district heating</strong> in the Home Assistant <strong>energy dashboard</strong> — without manual database edits.
 </p>
 
 > [!NOTE]
@@ -21,7 +21,7 @@
 
 ## Why?
 
-This integration solves two common problems in the Home Assistant Energy Dashboard — for **electricity (consumption & feed-in), gas, and water**:
+This integration solves two common problems in the Home Assistant Energy Dashboard — for **electricity (consumption & feed-in), gas, water, and district heating**:
 
 1. **You forgot to configure a price:** When you finally enter a price per kWh or m³, Home Assistant creates a cost statistic (e.g. `sensor.grid_consumption_cost`), but all months or years before that show no costs.
 2. **You entered a wrong price or missed a tariff change:** If you accidentally entered the wrong price per kWh or m³ or forgot to update the Energy Dashboard when your utility contract changed, you can cleanly recalculate and overwrite any past period.
@@ -84,7 +84,7 @@ Copy `custom_components/energy_cost_backfill` to `/config/custom_components/` an
 
 *Settings → Devices & services → Add integration → Energy Cost Backfill & Fix*
 
-1. **Source:** your electricity, gas, or water statistic (grid consumption, return to grid, gas, water, … — volume units like liters are automatically converted to m³).
+1. **Source:** your electricity, gas, water, or district heating statistic (grid consumption, return to grid, gas, water, heat, … — volume units like liters are automatically converted to m³).
 2. **Target:** the cost statistic created by the energy dashboard (`…_cost` or `…_compensation`).
 3. **Mode & time range:** Choose **Backfill missing costs** (from your very first consumption data up to the detected first cost entry) or **Fix existing period** (explicit **From** and **Until** timestamps). Everything before **From** stays untouched, and everything from **Until** onwards is kept and only shifted by the difference.
 4. **Price periods:** price per kWh/m³ with "valid from", an optional "valid until", and an optional off-peak (HT/NT) time window.
