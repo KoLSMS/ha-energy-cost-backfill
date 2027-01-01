@@ -1108,7 +1108,7 @@ async def _run_sqlite_recorder_repeated_crash_null_rollback_and_both_tables() ->
                     source_statistic="sensor.null_src",
                     cost_statistic="sensor.null_cost",
                     cutoff=null_cutoff,
-                    periods=[PricePeriod(start=date(2026, 3, 1), end=None, price=0.50)],
+                    periods=[PricePeriod(start=date(2026, 3, 1), end=None, price=0.75)],
                     dry_run=False,
                 )
 
@@ -1123,23 +1123,22 @@ async def _run_sqlite_recorder_repeated_crash_null_rollback_and_both_tables() ->
                 0.20,
             ]
 
-            # Normal run shifts BOTH hourly (0.0 -> 0.0) and 5-minute (0.10, 0.20) when adjustment != 0
-            # (pre_before was 1.0 from t0, new_total is 1.0 -> adjustment = 0.0; use 0.75 -> 1.50, adj=+0.50)
+            # Normal run shifts BOTH hourly (0.0 -> 0.80) and 5-minute (0.10, 0.20 -> 0.90, 1.00)
             both_res = await async_backfill(
                 hass2,
                 source_statistic="sensor.null_src",
                 cost_statistic="sensor.null_cost",
                 cutoff=null_cutoff,
-                periods=[PricePeriod(start=date(2026, 3, 1), end=None, price=0.75)],
+                periods=[PricePeriod(start=date(2026, 3, 1), end=None, price=0.90)],
                 dry_run=False,
             )
-            assert both_res.adjustment == 0.5
+            assert both_res.adjustment == 0.8
             assert [
                 round(r[2], 6) for r in _read_sqlite_stats(db_path, "sensor.null_cost")
-            ] == [0.0, 0.75, 1.5, 0.5]
+            ] == [0.0, 0.9, 1.8, 0.8]
             assert [
                 round(r[2], 6) for r in _read_sqlite_short_term_stats(db_path, "sensor.null_cost")
-            ] == [0.60, 0.70]
+            ] == [0.90, 1.00]
         finally:
             await hass2.async_stop()
             dt_util.set_default_time_zone(orig_tz)
