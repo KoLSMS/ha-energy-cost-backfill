@@ -13,7 +13,6 @@ import pytest
 
 from homeassistant.components.recorder import (
     CONFIG_SCHEMA as RECORDER_CONFIG_SCHEMA,
-    async_initialize_recorder,
     async_setup as recorder_async_setup,
     get_instance,
 )
@@ -26,6 +25,7 @@ from homeassistant.components.recorder.statistics import (
 )
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.recorder import async_initialize_recorder
 from homeassistant.util import dt as dt_util
 
 from custom_components.energy_cost_backfill.backfill import (
