@@ -894,3 +894,252 @@ async def _run_sqlite_recorder_adjust_failure_rollback_and_restart_recovery() ->
         finally:
             await hass5.async_stop()
             dt_util.set_default_time_zone(orig_tz)
+
+
+def test_sqlite_recorder_repeated_crash_null_rollback_and_both_tables() -> None:
+    """Test repeated crash with changed tariff, changed cutoff initial_cost_sum, NULL rollback, and both tables."""
+    asyncio.run(_run_sqlite_recorder_repeated_crash_null_rollback_and_both_tables())
+
+
+async def _run_sqlite_recorder_repeated_crash_null_rollback_and_both_tables() -> None:
+    orig_tz = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(ZoneInfo("Europe/Berlin"))
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        t0 = datetime(2026, 3, 10, 10, 0, tzinfo=UTC)
+        cutoff = datetime(2026, 3, 10, 15, 0, tzinfo=UTC)
+
+        # --- Case 1: Repeated crash during recovery with changed tariff (1.20 -> 2.40) ---
+        hass1, db_path = await _create_hass_with_sqlite_recorder(tmp_dir)
+        try:
+            instance1 = get_instance(hass1)
+            source_meta = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "Grid Rep",
+                "source": "recorder",
+                "statistic_id": "sensor.rep_import",
+                "unit_class": "energy",
+                "unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
+            }
+            cost_meta = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "Grid Rep Cost",
+                "source": "recorder",
+                "statistic_id": "sensor.rep_cost",
+                "unit_class": None,
+                "unit_of_measurement": "EUR",
+            }
+            # 1 kWh/h for 4 hours (11:00..14:00) = 4 kWh total -> 1.20 @ 0.30, 2.40 @ 0.60
+            async_import_statistics(
+                hass1,
+                source_meta,
+                [
+                    {"start": t0, "state": 10.0, "sum": 10.0},
+                    {"start": t0 + timedelta(hours=1), "state": 11.0, "sum": 11.0},
+                    {"start": t0 + timedelta(hours=2), "state": 12.0, "sum": 12.0},
+                    {"start": t0 + timedelta(hours=3), "state": 13.0, "sum": 13.0},
+                    {"start": t0 + timedelta(hours=4), "state": 14.0, "sum": 14.0},
+                ],
+            )
+            # Two post-cutoff hourly rows (0.0, 0.0)
+            async_import_statistics(
+                hass1,
+                cost_meta,
+                [
+                    {"start": cutoff, "state": 0.0, "sum": 0.0},
+                    {"start": cutoff + timedelta(hours=1), "state": 0.0, "sum": 0.0},
+                ],
+            )
+            # Simulate Run 1 (0.30 EUR/kWh -> 1.20 EUR) committed pre-cutoff, crashed before offset
+            async_import_statistics(
+                hass1,
+                cost_meta,
+                [
+                    {"start": t0, "state": 0.0, "sum": 0.0},
+                    {"start": t0 + timedelta(hours=1), "state": 0.3, "sum": 0.3},
+                    {"start": t0 + timedelta(hours=2), "state": 0.6, "sum": 0.6},
+                    {"start": t0 + timedelta(hours=3), "state": 0.9, "sum": 0.9},
+                    {"start": t0 + timedelta(hours=4), "state": 1.2, "sum": 1.2},
+                ],
+            )
+            await instance1.async_block_till_done()
+
+            from custom_components.energy_cost_backfill.backfill import _save_pending_adjustment
+
+            # Simulate Run 2 (changed tariff 0.60 -> 2.40) saving new marker & crashing BEFORE import
+            await _save_pending_adjustment(
+                hass1,
+                "sensor.rep_cost",
+                {
+                    "cutoff": cutoff.isoformat(),
+                    "base_adjustment": 1.2,
+                    "base_checks": [
+                        {"period": "hour", "start": cutoff.isoformat(), "old_sum": 0.0},
+                        {
+                            "period": "hour",
+                            "start": (cutoff + timedelta(hours=1)).isoformat(),
+                            "old_sum": 0.0,
+                        },
+                    ],
+                    "expected_last_hour": (t0 + timedelta(hours=4)).isoformat(),
+                    "expected_pre_cutoff_sum": 2.4,
+                    "adjustment": 1.2,
+                    "unit": "EUR",
+                    "checks": [
+                        {"period": "hour", "start": cutoff.isoformat(), "old_sum": 0.0},
+                        {
+                            "period": "hour",
+                            "start": (cutoff + timedelta(hours=1)).isoformat(),
+                            "old_sum": 0.0,
+                        },
+                    ],
+                },
+            )
+        finally:
+            await hass1.async_stop()
+
+        hass2, db_path = await _create_hass_with_sqlite_recorder(tmp_dir)
+        try:
+            new_periods = [PricePeriod(start=date(2026, 3, 1), end=None, price=0.60)]
+            dry = await async_backfill(
+                hass2,
+                source_statistic="sensor.rep_import",
+                cost_statistic="sensor.rep_cost",
+                cutoff=cutoff,
+                periods=new_periods,
+                dry_run=True,
+            )
+            assert dry.adjustment == 2.4
+
+            res = await async_backfill(
+                hass2,
+                source_statistic="sensor.rep_import",
+                cost_statistic="sensor.rep_cost",
+                cutoff=cutoff,
+                periods=new_periods,
+                dry_run=False,
+            )
+            assert res.adjustment == 2.4
+            rows = _read_sqlite_stats(db_path, "sensor.rep_cost")
+            assert [round(r[2], 6) for r in rows] == [0.0, 0.6, 1.2, 1.8, 2.4, 2.4, 2.4]
+
+            # --- Case 2: Rollback preserves NULL state and NULL sum rows + deletes missing rows ---
+            instance2 = get_instance(hass2)
+            null_src_meta = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "Null Src",
+                "source": "recorder",
+                "statistic_id": "sensor.null_src",
+                "unit_class": "energy",
+                "unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
+            }
+            null_cost_meta = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "Null Cost",
+                "source": "recorder",
+                "statistic_id": "sensor.null_cost",
+                "unit_class": None,
+                "unit_of_measurement": "EUR",
+            }
+            async_import_statistics(
+                hass2,
+                null_src_meta,
+                [
+                    {"start": t0, "state": 10.0, "sum": 10.0},
+                    {"start": t0 + timedelta(hours=1), "state": 11.0, "sum": 11.0},
+                    {"start": t0 + timedelta(hours=2), "state": 12.0, "sum": 12.0},
+                ],
+            )
+            # Post-cutoff has BOTH an hourly row AND a 5-minute row
+            null_cutoff = t0 + timedelta(hours=3)
+            async_import_statistics(
+                hass2,
+                null_cost_meta,
+                [
+                    {"start": t0, "state": 0.0, "sum": 1.0},
+                    {"start": t0 + timedelta(hours=1), "state": 0.0, "sum": 1.0},
+                    {"start": null_cutoff, "state": 0.0, "sum": 0.0},
+                ],
+            )
+            await instance2.async_block_till_done()
+
+            # Set t0 to state=NULL, sum=1.0 and t1 to state=NULL, sum=NULL directly in SQLite
+            with sqlite3.connect(db_path) as conn:
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT id FROM statistics_meta WHERE statistic_id = ?",
+                    ("sensor.null_cost",),
+                )
+                meta_id = cur.fetchone()[0]
+                cur.execute(
+                    "UPDATE statistics SET state = NULL, sum = 1.0 WHERE metadata_id = ? AND start_ts = ?",
+                    (meta_id, t0.timestamp()),
+                )
+                cur.execute(
+                    "UPDATE statistics SET state = NULL, sum = NULL WHERE metadata_id = ? AND start_ts = ?",
+                    (meta_id, (t0 + timedelta(hours=1)).timestamp()),
+                )
+                for offset_min, val in ((0, 0.10), (5, 0.20)):
+                    ts = (null_cutoff + timedelta(minutes=offset_min)).timestamp()
+                    cur.execute(
+                        """
+                        INSERT INTO statistics_short_term (metadata_id, created_ts, start_ts, state, sum)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (meta_id, ts, ts, val, val),
+                    )
+                conn.commit()
+
+            # Missed offset -> rollback must restore (None, 1.0), (None, None), delete t2, keep post-cutoff
+            with (
+                patch.object(instance2, "async_adjust_statistics", lambda *_args, **_kwargs: None),
+                pytest.raises(BackfillError, match="rolled back"),
+            ):
+                await async_backfill(
+                    hass2,
+                    source_statistic="sensor.null_src",
+                    cost_statistic="sensor.null_cost",
+                    cutoff=null_cutoff,
+                    periods=[PricePeriod(start=date(2026, 3, 1), end=None, price=0.50)],
+                    dry_run=False,
+                )
+
+            restored = _read_sqlite_stats(db_path, "sensor.null_cost")
+            assert restored == [
+                (t0.timestamp(), None, 1.0),
+                ((t0 + timedelta(hours=1)).timestamp(), None, None),
+                (null_cutoff.timestamp(), 0.0, 0.0),
+            ]
+            assert [round(r[2], 6) for r in _read_sqlite_short_term_stats(db_path, "sensor.null_cost")] == [
+                0.10,
+                0.20,
+            ]
+
+            # Normal run shifts BOTH hourly (0.0 -> 0.0) and 5-minute (0.10, 0.20) when adjustment != 0
+            # (pre_before was 1.0 from t0, new_total is 1.0 -> adjustment = 0.0; use 0.75 -> 1.50, adj=+0.50)
+            both_res = await async_backfill(
+                hass2,
+                source_statistic="sensor.null_src",
+                cost_statistic="sensor.null_cost",
+                cutoff=null_cutoff,
+                periods=[PricePeriod(start=date(2026, 3, 1), end=None, price=0.75)],
+                dry_run=False,
+            )
+            assert both_res.adjustment == 0.5
+            assert [
+                round(r[2], 6) for r in _read_sqlite_stats(db_path, "sensor.null_cost")
+            ] == [0.0, 0.75, 1.5, 0.5]
+            assert [
+                round(r[2], 6) for r in _read_sqlite_short_term_stats(db_path, "sensor.null_cost")
+            ] == [0.60, 0.70]
+        finally:
+            await hass2.async_stop()
+            dt_util.set_default_time_zone(orig_tz)
