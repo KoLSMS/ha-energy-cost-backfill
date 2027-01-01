@@ -195,7 +195,7 @@ async def _verify_imported_rows(
     min_start = min(new_sums)
     max_start = max(new_sums)
     rows = await _async_state_sums(
-        hass, cost_statistic, min_start, max_start + timedelta(seconds=1), period="hour"
+        hass, cost_statistic, min_start, max_start + timedelta(hours=1), period="hour"
     )
     by_start = {row_start: (state, total) for row_start, state, total in rows}
     for row_start, expected in new_sums.items():
@@ -223,7 +223,7 @@ async def _verify_pre_cutoff_committed(
     if last_hour is None:
         return False
     rows = await _async_sums(
-        hass, cost_statistic, last_hour, last_hour + timedelta(seconds=1), period="hour"
+        hass, cost_statistic, last_hour, last_hour + timedelta(hours=1), period="hour"
     )
     if not rows:
         return False
@@ -241,11 +241,12 @@ async def _verify_post_cutoff_shifted(
         start = dt_util.parse_datetime(check["start"])
         if start is None:
             return False
+        step = timedelta(minutes=5) if check["period"] == "5minute" else timedelta(hours=1)
         rows = await _async_sums(
             hass,
             cost_statistic,
             start,
-            start + timedelta(seconds=1),
+            start + step,
             period=check["period"],
         )
         if not rows:
@@ -735,7 +736,10 @@ async def async_backfill(
         await _block_recorder(instance, hass)
     except Exception as err:
         if unapplied_pending_adj == 0.0:
-            await _rollback_pre_cutoff()
+            try:
+                await _rollback_pre_cutoff()
+            except Exception:  # pragma: no cover - defensive when write itself is unavailable
+                pass
             await _save_pending_adjustment(hass, cost_statistic, None)
         raise BackfillError(f"Failed to import statistics for '{cost_statistic}': {err}") from err
 
