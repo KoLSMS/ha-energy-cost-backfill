@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -366,7 +367,7 @@ async def _run_sqlite_recorder_existing_costs_heat_dst_and_errors() -> None:
 
             # Also verify HA's get_metadata and statistics_during_period see consistent data
             meta = await instance.async_add_executor_job(
-                get_metadata, hass, statistic_ids={"sensor.heat_cost"}
+                partial(get_metadata, hass, statistic_ids={"sensor.heat_cost"})
             )
             assert "sensor.heat_cost" in meta
             ha_stats = await instance.async_add_executor_job(
