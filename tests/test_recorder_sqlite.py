@@ -493,7 +493,7 @@ async def _run_sqlite_recorder_short_term_stats_and_partial_write_protection() -
                     "custom_components.energy_cost_backfill.backfill.async_import_statistics",
                     side_effect=RuntimeError("simulated import failure"),
                 ),
-                pytest.raises(RuntimeError, match="simulated import failure"),
+                pytest.raises(BackfillError, match="simulated import failure"),
             ):
                 await async_backfill(
                     hass,
