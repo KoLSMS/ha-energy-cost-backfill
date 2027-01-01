@@ -41,6 +41,7 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.const import UnitOfEnergy, UnitOfVolume
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -64,10 +65,91 @@ SOURCE_UNITS: dict[str, str] = {
 }
 
 ROUND_DIGITS = 6
+PENDING_STORAGE_KEY = "energy_cost_backfill.pending_adjustments"
+PENDING_STORAGE_VERSION = 1
+_SUM_TOLERANCE = 1e-4
 
 
 class BackfillError(HomeAssistantError):
     """Raised when the backfill cannot be performed."""
+
+
+def _get_pending_store(hass: HomeAssistant) -> Store[dict[str, dict[str, Any]]] | None:
+    """Return a HA Store for pending post-cutoff adjustments, or None for minimal mocks."""
+    if not hasattr(hass, "data") or not hasattr(hass.config, "path"):
+        return None
+    return Store(hass, PENDING_STORAGE_VERSION, PENDING_STORAGE_KEY)
+
+
+async def _load_pending_adjustment(
+    hass: HomeAssistant, cost_statistic: str
+) -> dict[str, Any] | None:
+    store = _get_pending_store(hass)
+    if store is None:
+        return None
+    data = await store.async_load() or {}
+    return data.get(cost_statistic)
+
+
+async def _save_pending_adjustment(
+    hass: HomeAssistant, cost_statistic: str, payload: dict[str, Any] | None
+) -> None:
+    store = _get_pending_store(hass)
+    if store is None:
+        return
+    data = dict(await store.async_load() or {})
+    if payload is None:
+        if cost_statistic not in data:
+            return
+        data.pop(cost_statistic, None)
+    else:
+        data[cost_statistic] = payload
+    await store.async_save(data)
+
+
+async def _block_recorder(instance: Any, hass: HomeAssistant) -> None:
+    if hasattr(instance, "async_block_till_done"):
+        await instance.async_block_till_done()
+    else:  # pragma: no cover - older recorder versions
+        await hass.async_add_executor_job(instance.block_till_done)
+
+
+async def _write_statistics(
+    hass: HomeAssistant,
+    cost_statistic: str,
+    cost_meta: dict[str, Any],
+    statistics: list[dict[str, Any]],
+) -> None:
+    if ":" in cost_statistic:
+        async_add_external_statistics(hass, cost_meta, statistics)
+    else:
+        async_import_statistics(hass, cost_meta, statistics)
+
+
+async def _verify_post_cutoff_shifted(
+    hass: HomeAssistant,
+    cost_statistic: str,
+    checks: list[dict[str, Any]],
+    adjustment: float,
+) -> bool:
+    """Return True if all recorded post-cutoff sample rows reflect the expected shift."""
+    for check in checks:
+        start = dt_util.parse_datetime(check["start"])
+        if start is None:
+            return False
+        rows = await _async_sums(
+            hass,
+            cost_statistic,
+            start,
+            start + timedelta(seconds=1),
+            period=check["period"],
+        )
+        if not rows:
+            return False
+        expected = round(float(check["old_sum"]) + adjustment, ROUND_DIGITS)
+        if abs(rows[0][1] - expected) > _SUM_TOLERANCE:
+            return False
+    return True
 
 
 def _parse_hour_minute(value: str) -> tuple[int, int]:
@@ -417,6 +499,20 @@ async def async_backfill(
     result.rows_after_cutoff = bool(after_hour or after_short)
     result.adjustment = round(cumulative - result.previous_sum_before_cutoff, ROUND_DIGITS)
 
+    pending = await _load_pending_adjustment(hass, cost_statistic)
+    unapplied_pending_adj = 0.0
+    if pending is not None:
+        pending_checks = pending.get("checks") or []
+        pending_adj = float(pending.get("adjustment", 0.0))
+        if pending_checks and not await _verify_post_cutoff_shifted(
+            hass, cost_statistic, pending_checks, pending_adj
+        ):
+            unapplied_pending_adj = pending_adj
+            result.rows_after_cutoff = True
+            result.adjustment = round(result.adjustment + unapplied_pending_adj, ROUND_DIGITS)
+        elif not dry_run:
+            await _save_pending_adjustment(hass, cost_statistic, None)
+
     _LOGGER.debug("Backfill result for %s: %s", cost_statistic, result.as_dict())
 
     if dry_run:
@@ -430,25 +526,92 @@ async def async_backfill(
 
     # --- 3. Write ------------------------------------------------------------
     instance = get_instance(hass)
+    has_real_store = _get_pending_store(hass) is not None
+
+    if unapplied_pending_adj != 0.0 and pending is not None:
+        after_checks: list[dict[str, Any]] = list(pending.get("checks") or [])
+    else:
+        after_checks = []
+        if after_hour:
+            after_checks.append(
+                {
+                    "period": "hour",
+                    "start": after_hour[0][0].isoformat(),
+                    "old_sum": after_hour[0][1],
+                }
+            )
+        if after_short:
+            after_checks.append(
+                {
+                    "period": "5minute",
+                    "start": after_short[0][0].isoformat(),
+                    "old_sum": after_short[0][1],
+                }
+            )
+
+    existing_map = dict(existing_in_window)
+    rollback_statistics = [
+        {
+            "start": start,
+            "sum": existing_map.get(start, initial_cost_sum),
+            "state": existing_map.get(start, initial_cost_sum),
+        }
+        for start in sorted(new_sums)
+    ]
+
+    if result.rows_after_cutoff and result.adjustment != 0:
+        await _save_pending_adjustment(
+            hass,
+            cost_statistic,
+            {
+                "cutoff": cutoff.isoformat(),
+                "adjustment": result.adjustment,
+                "unit": result.unit,
+                "checks": after_checks,
+            },
+        )
 
     statistics = [
         {"start": start, "sum": value, "state": value}
         for start, value in sorted(new_sums.items())
     ]
-    if ":" in cost_statistic:
-        async_add_external_statistics(hass, cost_meta, statistics)
-    else:
-        async_import_statistics(hass, cost_meta, statistics)
+    try:
+        await _write_statistics(hass, cost_statistic, cost_meta, statistics)
+        await _block_recorder(instance, hass)
+    except Exception as err:
+        if unapplied_pending_adj == 0.0:
+            await _save_pending_adjustment(hass, cost_statistic, None)
+        raise BackfillError(f"Failed to import statistics for '{cost_statistic}': {err}") from err
 
     if result.rows_after_cutoff and result.adjustment != 0:
-        instance.async_adjust_statistics(
-            cost_statistic, cutoff, result.adjustment, result.unit
-        )
+        adjust_failed = False
+        adjust_error: Exception | None = None
+        try:
+            instance.async_adjust_statistics(
+                cost_statistic, cutoff, result.adjustment, result.unit
+            )
+            await _block_recorder(instance, hass)
+        except Exception as err:  # pragma: no cover - defensive
+            adjust_failed = True
+            adjust_error = err
 
-    if hasattr(instance, "async_block_till_done"):
-        await instance.async_block_till_done()
-    else:  # pragma: no cover - older recorder versions
-        await hass.async_add_executor_job(instance.block_till_done)
+        if not adjust_failed and has_real_store and after_checks:
+            if not await _verify_post_cutoff_shifted(
+                hass, cost_statistic, after_checks, result.adjustment
+            ):
+                adjust_failed = True
+
+        if adjust_failed:
+            if unapplied_pending_adj == 0.0 and rollback_statistics:
+                await _write_statistics(hass, cost_statistic, cost_meta, rollback_statistics)
+                await _block_recorder(instance, hass)
+                await _save_pending_adjustment(hass, cost_statistic, None)
+            raise BackfillError(
+                f"Post-cutoff adjustment for '{cost_statistic}' did not complete; "
+                "pre-cutoff statistics were rolled back."
+            ) from adjust_error
+
+    await _save_pending_adjustment(hass, cost_statistic, None)
 
     _LOGGER.info(
         "Backfilled %s hours (%.2f %s) into %s, adjusted later rows by %.2f",
