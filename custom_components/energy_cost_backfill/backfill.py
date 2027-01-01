@@ -188,13 +188,13 @@ async def _verify_imported_rows(
     hass: HomeAssistant,
     cost_statistic: str,
     new_sums: dict[datetime, float],
-) -> bool:
-    """Return True if every imported row exists in DB with expected state and sum."""
+) -> str | None:
+    """Return None if every imported row exists in DB with expected state/sum, else an error reason."""
     if not new_sums:
-        return True
+        return None
     expected_by_ts = {round(start.timestamp()): expected for start, expected in new_sums.items()}
 
-    def _verify() -> bool:
+    def _verify() -> str | None:
         with session_scope(hass=hass) as session:
             meta_id = (
                 session.query(StatisticsMeta.id)
@@ -202,7 +202,7 @@ async def _verify_imported_rows(
                 .scalar()
             )
             if meta_id is None:
-                return False
+                return "missing metadata_id"
             rows = (
                 session.query(Statistics.start_ts, Statistics.state, Statistics.sum)
                 .filter(
@@ -215,13 +215,13 @@ async def _verify_imported_rows(
             for ts, expected in expected_by_ts.items():
                 actual = actual_by_ts.get(ts)
                 if actual is None:
-                    return False
+                    return f"missing row ts={ts} (found={sorted(actual_by_ts)})"
                 state, total = actual
                 if total is None or abs(float(total) - expected) > _SUM_TOLERANCE:
-                    return False
+                    return f"sum mismatch ts={ts}: actual={total} expected={expected}"
                 if state is None or abs(float(state) - expected) > _SUM_TOLERANCE:
-                    return False
-            return True
+                    return f"state mismatch ts={ts}: actual={state} expected={expected}"
+            return None
 
     return await get_instance(hass).async_add_executor_job(_verify)
 
@@ -759,12 +759,12 @@ async def async_backfill(
             await _save_pending_adjustment(hass, cost_statistic, None)
         raise BackfillError(f"Failed to import statistics for '{cost_statistic}': {err}") from err
 
-    if has_real_store and not await _verify_imported_rows(hass, cost_statistic, new_sums):
+    if has_real_store and (verify_err := await _verify_imported_rows(hass, cost_statistic, new_sums)) is not None:
         if unapplied_pending_adj == 0.0:
             await _rollback_pre_cutoff()
             await _save_pending_adjustment(hass, cost_statistic, None)
         raise BackfillError(
-            f"Imported statistics for '{cost_statistic}' were not persisted by the recorder."
+            f"Imported statistics for '{cost_statistic}' were not persisted by the recorder: {verify_err}"
         )
 
     if result.rows_after_cutoff and result.adjustment != 0:
