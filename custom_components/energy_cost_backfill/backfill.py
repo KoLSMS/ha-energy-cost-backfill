@@ -32,12 +32,14 @@ import logging
 from typing import Any
 
 from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.db_schema import Statistics, StatisticsMeta
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
     async_import_statistics,
     get_metadata,
     statistics_during_period,
 )
+from homeassistant.components.recorder.util import session_scope
 from homeassistant.const import UnitOfEnergy, UnitOfVolume
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -124,6 +126,108 @@ async def _write_statistics(
         async_add_external_statistics(hass, cost_meta, statistics)
     else:
         async_import_statistics(hass, cost_meta, statistics)
+
+
+async def _async_state_sums(
+    hass: HomeAssistant,
+    statistic_id: str,
+    start: datetime,
+    end: datetime,
+    *,
+    period: str = "hour",
+) -> list[tuple[datetime, float | None, float]]:
+    """Return (start, state, sum) tuples for start <= row.start < end."""
+    stats = await get_instance(hass).async_add_executor_job(
+        statistics_during_period,
+        hass,
+        start,
+        end,
+        {statistic_id},
+        period,
+        None,
+        {"state", "sum"},
+    )
+    rows: list[tuple[datetime, float | None, float]] = []
+    for row in stats.get(statistic_id, []):
+        if (value := row.get("sum")) is None:
+            continue
+        state = row.get("state")
+        rows.append(
+            (_to_datetime(row["start"]), float(state) if state is not None else None, float(value))
+        )
+    return rows
+
+
+async def _delete_statistics_rows(
+    hass: HomeAssistant,
+    statistic_id: str,
+    starts: list[datetime],
+) -> None:
+    """Delete specific hourly rows by start timestamp from the recorder statistics table."""
+    if not starts:
+        return
+    timestamps = [s.timestamp() for s in starts]
+
+    def _delete() -> None:
+        with session_scope(hass=hass) as session:
+            meta_id = (
+                session.query(StatisticsMeta.id)
+                .filter(StatisticsMeta.statistic_id == statistic_id)
+                .scalar()
+            )
+            if meta_id is not None:
+                session.query(Statistics).filter(
+                    Statistics.metadata_id == meta_id,
+                    Statistics.start_ts.in_(timestamps),
+                ).delete(synchronize_session=False)
+
+    await get_instance(hass).async_add_executor_job(_delete)
+
+
+async def _verify_imported_rows(
+    hass: HomeAssistant,
+    cost_statistic: str,
+    new_sums: dict[datetime, float],
+) -> bool:
+    """Return True if every imported row exists in DB with expected state and sum."""
+    if not new_sums:
+        return True
+    min_start = min(new_sums)
+    max_start = max(new_sums)
+    rows = await _async_state_sums(
+        hass, cost_statistic, min_start, max_start + timedelta(seconds=1), period="hour"
+    )
+    by_start = {row_start: (state, total) for row_start, state, total in rows}
+    for row_start, expected in new_sums.items():
+        actual = by_start.get(row_start)
+        if actual is None:
+            return False
+        state, total = actual
+        if abs(total - expected) > _SUM_TOLERANCE:
+            return False
+        if state is None or abs(state - expected) > _SUM_TOLERANCE:
+            return False
+    return True
+
+
+async def _verify_pre_cutoff_committed(
+    hass: HomeAssistant,
+    cost_statistic: str,
+    last_hour_iso: str | None,
+    expected_sum: float | None,
+) -> bool:
+    """Return True if the pending import's final pre-cutoff row is already in DB."""
+    if not last_hour_iso or expected_sum is None:
+        return False
+    last_hour = dt_util.parse_datetime(last_hour_iso)
+    if last_hour is None:
+        return False
+    rows = await _async_sums(
+        hass, cost_statistic, last_hour, last_hour + timedelta(seconds=1), period="hour"
+    )
+    if not rows:
+        return False
+    return abs(rows[0][1] - float(expected_sum)) <= _SUM_TOLERANCE
 
 
 async def _verify_post_cutoff_shifted(
@@ -469,16 +573,58 @@ async def async_backfill(
         month: round(cost, 2) for month, cost in sorted(monthly_costs.items())
     }
 
+    has_real_store = _get_pending_store(hass) is not None
+    pending = await _load_pending_adjustment(hass, cost_statistic)
+    if pending is not None:
+        pending_checks = pending.get("checks") or []
+        pending_adj = float(pending.get("adjustment", 0.0))
+        pending_shifted = bool(
+            pending_checks
+            and await _verify_post_cutoff_shifted(hass, cost_statistic, pending_checks, pending_adj)
+        )
+        if pending_shifted:
+            if not dry_run:
+                await _save_pending_adjustment(hass, cost_statistic, None)
+            pending = None
+        else:
+            pre_committed = await _verify_pre_cutoff_committed(
+                hass,
+                cost_statistic,
+                pending.get("expected_last_hour"),
+                pending.get("expected_pre_cutoff_sum"),
+            )
+            if not pre_committed:
+                if not dry_run:
+                    await _save_pending_adjustment(hass, cost_statistic, None)
+                pending = None
+            elif pending.get("cutoff") != cutoff.isoformat() and not dry_run:
+                pending_cutoff = dt_util.parse_datetime(str(pending.get("cutoff")))
+                if pending_cutoff is not None and pending_adj != 0.0:
+                    instance = get_instance(hass)
+                    instance.async_adjust_statistics(
+                        cost_statistic, pending_cutoff, pending_adj, pending.get("unit")
+                    )
+                    await _block_recorder(instance, hass)
+                    if pending_checks and not await _verify_post_cutoff_shifted(
+                        hass, cost_statistic, pending_checks, pending_adj
+                    ):
+                        raise BackfillError(
+                            f"Pending post-cutoff adjustment for '{cost_statistic}' at "
+                            f"{pending_cutoff.isoformat()} failed."
+                        )
+                await _save_pending_adjustment(hass, cost_statistic, None)
+                pending = None
+
     # --- 3. Existing cost rows in [query_start, cutoff) ----------------------
-    existing_in_window = await _async_sums(hass, cost_statistic, query_start, cutoff)
+    existing_in_window = await _async_state_sums(hass, cost_statistic, query_start, cutoff)
     result.previous_sum_before_cutoff = (
-        existing_in_window[-1][1] if existing_in_window else initial_cost_sum
+        existing_in_window[-1][2] if existing_in_window else initial_cost_sum
     )
 
     # Rows that exist (e.g. from a former manual import) at hours where the
     # source has no data would cause spikes -> give them the running total.
     sorted_new = sorted(new_sums.items())
-    for row_start, _ in existing_in_window:
+    for row_start, _, _ in existing_in_window:
         if row_start in new_sums:
             continue
         carried = initial_cost_sum
@@ -499,19 +645,11 @@ async def async_backfill(
     result.rows_after_cutoff = bool(after_hour or after_short)
     result.adjustment = round(cumulative - result.previous_sum_before_cutoff, ROUND_DIGITS)
 
-    pending = await _load_pending_adjustment(hass, cost_statistic)
     unapplied_pending_adj = 0.0
-    if pending is not None:
-        pending_checks = pending.get("checks") or []
-        pending_adj = float(pending.get("adjustment", 0.0))
-        if pending_checks and not await _verify_post_cutoff_shifted(
-            hass, cost_statistic, pending_checks, pending_adj
-        ):
-            unapplied_pending_adj = pending_adj
-            result.rows_after_cutoff = True
-            result.adjustment = round(result.adjustment + unapplied_pending_adj, ROUND_DIGITS)
-        elif not dry_run:
-            await _save_pending_adjustment(hass, cost_statistic, None)
+    if pending is not None and pending.get("cutoff") == cutoff.isoformat():
+        unapplied_pending_adj = float(pending.get("adjustment", 0.0))
+        result.rows_after_cutoff = True
+        result.adjustment = round(result.adjustment + unapplied_pending_adj, ROUND_DIGITS)
 
     _LOGGER.debug("Backfill result for %s: %s", cost_statistic, result.as_dict())
 
@@ -526,7 +664,6 @@ async def async_backfill(
 
     # --- 3. Write ------------------------------------------------------------
     instance = get_instance(hass)
-    has_real_store = _get_pending_store(hass) is not None
 
     if unapplied_pending_adj != 0.0 and pending is not None:
         after_checks: list[dict[str, Any]] = list(pending.get("checks") or [])
@@ -549,22 +686,40 @@ async def async_backfill(
                 }
             )
 
-    existing_map = dict(existing_in_window)
-    rollback_statistics = [
+    existing_map = {
+        row_start: (orig_state, orig_sum) for row_start, orig_state, orig_sum in existing_in_window
+    }
+    inserted_starts = [start for start in sorted(new_sums) if start not in existing_map]
+    rollback_existing_statistics = [
         {
             "start": start,
-            "sum": existing_map.get(start, initial_cost_sum),
-            "state": existing_map.get(start, initial_cost_sum),
+            "sum": existing_map[start][1],
+            "state": (
+                existing_map[start][0]
+                if existing_map[start][0] is not None
+                else existing_map[start][1]
+            ),
         }
         for start in sorted(new_sums)
+        if start in existing_map
     ]
 
+    async def _rollback_pre_cutoff() -> None:
+        if has_real_store and inserted_starts:
+            await _delete_statistics_rows(hass, cost_statistic, inserted_starts)
+        if rollback_existing_statistics:
+            await _write_statistics(hass, cost_statistic, cost_meta, rollback_existing_statistics)
+            await _block_recorder(instance, hass)
+
     if result.rows_after_cutoff and result.adjustment != 0:
+        last_written_start = max(new_sums) if new_sums else None
         await _save_pending_adjustment(
             hass,
             cost_statistic,
             {
                 "cutoff": cutoff.isoformat(),
+                "expected_last_hour": last_written_start.isoformat() if last_written_start else None,
+                "expected_pre_cutoff_sum": round(cumulative, ROUND_DIGITS),
                 "adjustment": result.adjustment,
                 "unit": result.unit,
                 "checks": after_checks,
@@ -580,8 +735,17 @@ async def async_backfill(
         await _block_recorder(instance, hass)
     except Exception as err:
         if unapplied_pending_adj == 0.0:
+            await _rollback_pre_cutoff()
             await _save_pending_adjustment(hass, cost_statistic, None)
         raise BackfillError(f"Failed to import statistics for '{cost_statistic}': {err}") from err
+
+    if has_real_store and not await _verify_imported_rows(hass, cost_statistic, new_sums):
+        if unapplied_pending_adj == 0.0:
+            await _rollback_pre_cutoff()
+            await _save_pending_adjustment(hass, cost_statistic, None)
+        raise BackfillError(
+            f"Imported statistics for '{cost_statistic}' were not persisted by the recorder."
+        )
 
     if result.rows_after_cutoff and result.adjustment != 0:
         adjust_failed = False
@@ -602,9 +766,8 @@ async def async_backfill(
                 adjust_failed = True
 
         if adjust_failed:
-            if unapplied_pending_adj == 0.0 and rollback_statistics:
-                await _write_statistics(hass, cost_statistic, cost_meta, rollback_statistics)
-                await _block_recorder(instance, hass)
+            if unapplied_pending_adj == 0.0:
+                await _rollback_pre_cutoff()
                 await _save_pending_adjustment(hass, cost_statistic, None)
             raise BackfillError(
                 f"Post-cutoff adjustment for '{cost_statistic}' did not complete; "

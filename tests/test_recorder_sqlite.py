@@ -619,9 +619,11 @@ async def _run_sqlite_recorder_adjust_failure_rollback_and_restart_recovery() ->
                     dry_run=False,
                 )
 
-            # Pre-cutoff rolled back to 0.0, post-cutoff untouched at 0.0
+            # Pre-cutoff rows were originally missing -> rollback must delete them, leaving only cutoff row
             rows_after_rollback = _read_sqlite_stats(db_path, "sensor.rec_grid_cost")
-            assert [round(r[2], 6) for r in rows_after_rollback] == [0.0, 0.0, 0.0, 0.0]
+            assert [(r[0], round(r[1], 6), round(r[2], 6)) for r in rows_after_rollback] == [
+                (cutoff.timestamp(), 0.0, 0.0)
+            ]
 
             # Recovery run succeeds cleanly (1.20 EUR pre-cutoff + 1.20 EUR post-cutoff)
             recovered = await async_backfill(
@@ -704,6 +706,8 @@ async def _run_sqlite_recorder_adjust_failure_rollback_and_restart_recovery() ->
                 "sensor.rec2_cost",
                 {
                     "cutoff": cutoff.isoformat(),
+                    "expected_last_hour": (t0 + timedelta(hours=2)).isoformat(),
+                    "expected_pre_cutoff_sum": 1.2,
                     "adjustment": 1.2,
                     "unit": "EUR",
                     "checks": [{"period": "hour", "start": cutoff.isoformat(), "old_sum": 0.0}],
@@ -751,4 +755,142 @@ async def _run_sqlite_recorder_adjust_failure_rollback_and_restart_recovery() ->
             assert [round(r[2], 6) for r in rows_final] == [0.0, 0.6, 1.2, 1.2]
         finally:
             await hass3.async_stop()
+
+        # --- Phase 3: Crash AFTER saving pending marker, BEFORE import (must NOT double-count 2.40) ---
+        hass4, db_path = await _create_hass_with_sqlite_recorder(tmp_dir)
+        try:
+            instance4 = get_instance(hass4)
+            source_meta4 = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "Grid Import 4",
+                "source": "recorder",
+                "statistic_id": "sensor.rec4_import",
+                "unit_class": "energy",
+                "unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
+            }
+            cost_meta4 = {
+                "has_mean": False,
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": "Grid Import Cost 4",
+                "source": "recorder",
+                "statistic_id": "sensor.rec4_cost",
+                "unit_class": None,
+                "unit_of_measurement": "EUR",
+            }
+            async_import_statistics(
+                hass4,
+                source_meta4,
+                [
+                    {"start": t0, "state": 10.0, "sum": 10.0},
+                    {"start": t0 + timedelta(hours=1), "state": 12.0, "sum": 12.0},
+                    {"start": t0 + timedelta(hours=2), "state": 14.0, "sum": 14.0},
+                ],
+            )
+            async_import_statistics(
+                hass4,
+                cost_meta4,
+                [{"start": cutoff, "state": 0.0, "sum": 0.0}],
+            )
+            await instance4.async_block_till_done()
+
+            # Marker saved, but import did NOT commit
+            await _save_pending_adjustment(
+                hass4,
+                "sensor.rec4_cost",
+                {
+                    "cutoff": cutoff.isoformat(),
+                    "expected_last_hour": (t0 + timedelta(hours=2)).isoformat(),
+                    "expected_pre_cutoff_sum": 1.2,
+                    "adjustment": 1.2,
+                    "unit": "EUR",
+                    "checks": [{"period": "hour", "start": cutoff.isoformat(), "old_sum": 0.0}],
+                },
+            )
+        finally:
+            await hass4.async_stop()
+
+        hass5, db_path = await _create_hass_with_sqlite_recorder(tmp_dir)
+        try:
+            dry_pre_import_crash = await async_backfill(
+                hass5,
+                source_statistic="sensor.rec4_import",
+                cost_statistic="sensor.rec4_cost",
+                cutoff=cutoff,
+                periods=periods,
+                dry_run=True,
+            )
+            assert dry_pre_import_crash.adjustment == 1.2
+
+            res_pre_import_crash = await async_backfill(
+                hass5,
+                source_statistic="sensor.rec4_import",
+                cost_statistic="sensor.rec4_cost",
+                cutoff=cutoff,
+                periods=periods,
+                dry_run=False,
+            )
+            assert res_pre_import_crash.adjustment == 1.2
+            assert [round(r[2], 6) for r in _read_sqlite_stats(db_path, "sensor.rec4_cost")] == [
+                0.0,
+                0.6,
+                1.2,
+                1.2,
+            ]
+
+            # --- Phase 4: Crash AFTER successful offset BEFORE journal deletion ---
+            await _save_pending_adjustment(
+                hass5,
+                "sensor.rec4_cost",
+                {
+                    "cutoff": cutoff.isoformat(),
+                    "expected_last_hour": (t0 + timedelta(hours=2)).isoformat(),
+                    "expected_pre_cutoff_sum": 1.2,
+                    "adjustment": 1.2,
+                    "unit": "EUR",
+                    "checks": [{"period": "hour", "start": cutoff.isoformat(), "old_sum": 0.0}],
+                },
+            )
+            res_post_offset_crash = await async_backfill(
+                hass5,
+                source_statistic="sensor.rec4_import",
+                cost_statistic="sensor.rec4_cost",
+                cutoff=cutoff,
+                periods=periods,
+                dry_run=False,
+            )
+            assert res_post_offset_crash.adjustment == 0.0
+            assert [round(r[2], 6) for r in _read_sqlite_stats(db_path, "sensor.rec4_cost")] == [
+                0.0,
+                0.6,
+                1.2,
+                1.2,
+            ]
+
+            # --- Phase 5: Silently swallowed import (no-op) must raise and NOT shift post-cutoff ---
+            with (
+                patch(
+                    "custom_components.energy_cost_backfill.backfill.async_import_statistics",
+                    lambda *_args, **_kwargs: None,
+                ),
+                pytest.raises(BackfillError, match="not persisted"),
+            ):
+                await async_backfill(
+                    hass5,
+                    source_statistic="sensor.rec4_import",
+                    cost_statistic="sensor.rec4_cost",
+                    cutoff=cutoff,
+                    periods=[PricePeriod(start=date(2026, 3, 1), end=None, price=0.50)],
+                    dry_run=False,
+                )
+            assert [round(r[2], 6) for r in _read_sqlite_stats(db_path, "sensor.rec4_cost")] == [
+                0.0,
+                0.6,
+                1.2,
+                1.2,
+            ]
+        finally:
+            await hass5.async_stop()
             dt_util.set_default_time_zone(orig_tz)
