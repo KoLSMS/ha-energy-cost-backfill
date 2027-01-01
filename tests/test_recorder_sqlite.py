@@ -13,6 +13,7 @@ import pytest
 
 from homeassistant.components.recorder import (
     CONFIG_SCHEMA as RECORDER_CONFIG_SCHEMA,
+    async_initialize_recorder,
     async_setup as recorder_async_setup,
     get_instance,
 )
@@ -41,6 +42,7 @@ async def _create_hass_with_sqlite_recorder(tmp_dir: Path) -> tuple[HomeAssistan
     hass = HomeAssistant(str(tmp_dir))
     hass.config.language = "de"
     hass.data.setdefault("integrations", {})
+    async_initialize_recorder(hass)
     ok = await recorder_async_setup(
         hass,
         RECORDER_CONFIG_SCHEMA(
