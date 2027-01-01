@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from homeassistant import loader
 from homeassistant.components.recorder import (
     CONFIG_SCHEMA as RECORDER_CONFIG_SCHEMA,
     async_setup as recorder_async_setup,
@@ -41,7 +42,8 @@ async def _create_hass_with_sqlite_recorder(tmp_dir: Path) -> tuple[HomeAssistan
     db_path = tmp_dir / "home-assistant_v2.db"
     hass = HomeAssistant(str(tmp_dir))
     hass.config.language = "de"
-    hass.data.setdefault("integrations", {})
+    loader.async_setup(hass)
+    hass.data.setdefault("preload_platforms", set())
     async_initialize_recorder(hass)
     ok = await recorder_async_setup(
         hass,
