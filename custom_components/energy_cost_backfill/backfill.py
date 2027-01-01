@@ -23,6 +23,7 @@ adjustment becomes ``0`` (or the difference, if prices were changed).
 
 from __future__ import annotations
 
+import asyncio
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -761,10 +762,11 @@ async def async_backfill(
 
     verify_err: str | None = None
     if has_real_store:
-        for _ in range(3):
+        for _ in range(5):
             verify_err = await _verify_imported_rows(hass, cost_statistic, new_sums)
             if verify_err is None:
                 break
+            await asyncio.sleep(0.05)
             await _block_recorder(instance, hass)
     if verify_err is not None:
         if unapplied_pending_adj == 0.0:
@@ -787,9 +789,16 @@ async def async_backfill(
             adjust_error = err
 
         if not adjust_failed and has_real_store and after_checks:
-            if not await _verify_post_cutoff_shifted(
-                hass, cost_statistic, after_checks, result.adjustment
-            ):
+            shifted = False
+            for _ in range(5):
+                if await _verify_post_cutoff_shifted(
+                    hass, cost_statistic, after_checks, result.adjustment
+                ):
+                    shifted = True
+                    break
+                await asyncio.sleep(0.05)
+                await _block_recorder(instance, hass)
+            if not shifted:
                 adjust_failed = True
 
         if adjust_failed:
